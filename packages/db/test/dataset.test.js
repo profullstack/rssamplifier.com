@@ -423,3 +423,37 @@ test('the opted-out list and the feed row both carry the flag', async () => {
   assert.equal(Number((await feedBySlug(db, 'shy')).dataset_opt_out), 1);
   assert.equal(Number((await feedBySlug(db, 'open')).dataset_opt_out), 0);
 });
+
+// ---------------------------------------------------------------- the firehose
+
+test('the firehose pages every post in ingest order, skips opt-outs, and resumes from a cursor', async () => {
+  // Its own feeds, years after everything else here, so other tests' rows stay out.
+  const T1 = '2030-01-01T00:00:00.000Z';
+  const T2 = '2030-01-01T00:00:01.000Z';
+  await seedFeed('fh-first', 0, T1);
+  await seedFeed('fh-shy', 1, T1);
+  await seedFeed('fh-second', 0, T2);
+
+  const all = await dataset.firehosePage(db, { since: T1, limit: 10 });
+  assert.deepEqual(all.map((r) => r.feed_slug), ['fh-first', 'fh-second'], 'the opted-out feed is not in the firehose either');
+  assert.ok(all.every((r) => 'cluster_key' in r && 'cursor_rowid' in r && !('content_html' in r)));
+
+  const first = await dataset.firehosePage(db, { since: T1, limit: 1 });
+  assert.deepEqual(first.map((r) => r.feed_slug), ['fh-first']);
+  const resumed = await dataset.firehosePage(db, {
+    afterCreated: String(first[0].created_at),
+    afterRowid: Number(first[0].cursor_rowid),
+    limit: 10,
+  });
+  assert.deepEqual(resumed.map((r) => r.feed_slug), ['fh-second'], 'each post exactly once');
+
+  const caughtUp = await dataset.firehosePage(db, {
+    afterCreated: String(resumed[0].created_at),
+    afterRowid: Number(resumed[0].cursor_rowid),
+    limit: 10,
+  });
+  assert.deepEqual(caughtUp, []);
+
+  const sinceLater = await dataset.firehosePage(db, { since: T2, limit: 10 });
+  assert.deepEqual(sinceLater.map((r) => r.feed_slug), ['fh-second']);
+});

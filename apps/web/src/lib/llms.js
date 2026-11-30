@@ -178,15 +178,25 @@ export async function llmsTxt(opts = {}) {
     `- [Submit](${base}/api/submit): POST {"url":"...","email":"you@example.com"} or {"urls":[...],"email":"..."} or {"opml":"...","email":"..."}; email is required (one note when the feeds are listed) unless you send an API key`,
     `- [Discover](${base}/api/discover): POST {"keywords":["..."]} — find blogs by subject`,
     `- [Discovery status](${base}/api/discoveries/{id}): progress of one keyword run`,
-    // Listed among the open endpoints because the manifest *is* open — it
-    // describes the corpus, its cadence and the shape of every row without an
-    // account. Only the streams it points at need a licence, and the line says
-    // so rather than letting an agent discover it as a 402.
-    `- [Corpus manifest](${base}/api/dataset): what the whole directory looks like in bulk, sliced ${dataset.WINDOW_HOURS}-hourly as gzipped NDJSON. Open; the bulk streams themselves are licensed — ${base}/sales`,
+    // The manifest is open: it describes the corpus, its cadence and the shape
+    // of every row without an account. The streams it points at, and the
+    // firehose, are what the crawl pass sells; the lines say so rather than
+    // letting an agent discover it as a 402.
+    `- [Corpus manifest](${base}/api/dataset): what the whole directory looks like in bulk, sliced ${dataset.WINDOW_HOURS}-hourly as gzipped NDJSON. Open`,
+    '',
+    '## What the $1 crawl pass buys',
+    '',
+    'Everything above stays free and public: topic pages, posts, /api/feeds, search, OPML and the MCP server. A crawl pass ($1 a day, x402, USDC, no account) sells taking everything at once:',
+    '',
+    `- [Firehose](${base}/api/firehose?since=2026-11-30T00:00:00Z): every post from every feed, deduplicated (one row per story, with \`duplicates\` and \`alsoIn\`), in ingest order. \`?since=\` takes an ISO time or the \`next\` cursor of the previous page; \`?limit=\` up to 1000. Resume from \`next\` and you see every post exactly once. Also open to any signed-in account or API key`,
+    `- [Bulk export](${base}/api/dataset/items): the corpus (feeds, items, extracts, authors) as gzipped NDJSON per ${dataset.WINDOW_HOURS}-hour window, any window back through history. Accounts need a corpus licence (${base}/sales), which also adds full-history pulls`,
+    '- 120,000 requests an hour and 2,000 a minute for the day, up from 600 anonymous or 6,000 signed in',
+    '',
+    `How to pay: GET either URL without a pass and the 402 carries the offer (PAYMENT-REQUIRED header, \`accepts\` in the body). Sign it, retry the same URL with PAYMENT-SIGNATURE, and the 200 carries the pass. Send it as \`x-crawl-pass\` from then on. Details: ${base}/crawl?format=html`,
     '',
     '## Notes for agents',
     '',
-    '- Every endpoint above sends `access-control-allow-origin: *` and needs no key. The bulk corpus streams under `/api/dataset/{name}` are the one exception, and nothing else here depends on them.',
+    '- Every endpoint above sends `access-control-allow-origin: *`. All of them need no key except the firehose and the bulk corpus streams, which take a crawl pass (or an account), and nothing else here depends on them.',
     '- Summaries are plain text, already stripped of markup.',
     '- Each feed has a stable page at /{slug} carrying schema.org Blog or PodcastSeries JSON-LD.',
     '- Each author has a page at /authors/{slug} carrying schema.org Person with sameAs, and a <link rel="openprofile"> to /authors/{slug}/openprofile.md.',

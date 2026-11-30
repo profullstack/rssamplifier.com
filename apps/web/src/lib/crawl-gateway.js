@@ -7,6 +7,7 @@ import { classifyAgent } from './traffic.js';
 import { x402Proxy } from '@profullstack/x402-gateway/next';
 
 import { SIGNED_IN_HINT_COOKIE } from './session-hint.js';
+import { funnel } from './x402Funnel.js';
 
 /**
  * The crawl gateway: training crawlers pay, everyone else reads free.
@@ -216,22 +217,25 @@ export const gateway = createGateway({
   /*
    * What a pass actually buys, printed on the sales page and in every 402.
    *
-   * Every line is rate, and that is not a hedge — it is the directory's whole
-   * position, argued in lib/tiers.js: the data stays open to everyone, no key,
-   * no account, no field withheld, and money buys speed. A benefits list that
-   * promised fields or endpoints the free tier cannot have would be selling the
-   * opposite of what this site is for, and would cost us the search and AI
-   * answer traffic that is the only way a person finds us.
+   * Until 2026-11-30 every line here was rate ("a pass buys rate, never
+   * access"), and that sold nothing: anyone who was neither a browser nor a
+   * named crawler already read every page free, so the only thing on offer
+   * was a speed nobody below the anonymous ceiling needed. Anthony's call
+   * that day: the reading surface stays public (topic pages, posts, OPML,
+   * /api/feeds, search, the MCP server), and the pass sells what a corpus
+   * builder actually wants and a reader never does: the complete
+   * deduplicated feed of everything, incrementally, and the bulk export.
    *
-   * Written as the numbers rather than as adjectives, because the reader is
-   * deciding between paying, waiting, and rotating addresses, and only the
-   * numbers settle that.
+   * Written as what you get rather than as adjectives, because the reader is
+   * deciding between paying and stitching the same thing together from topic
+   * rivers, and only the specifics settle that.
    */
   benefits: [
-    '120,000 requests an hour, up from 600 anonymous or 6,000 signed in',
-    '2,000 requests a minute of burst, up from 120',
-    'No throttle on any page, feed, or API route, for the whole day',
-    'Every field and every entry point stays open to everyone, paid or not: a pass buys rate, never access',
+    'The firehose: every post from every feed, deduplicated, in ingest order, at /api/firehose?since=<ISO time or cursor>',
+    'Incremental sync: resume from the cursor each page hands back and see every new post exactly once',
+    'Bulk export: the corpus as gzipped NDJSON per 4-hour window (feeds, items, extracts, authors) at /api/dataset/{name}',
+    '120,000 requests an hour and 2,000 a minute for the whole day, up from 600 anonymous or 6,000 signed in',
+    'Topic pages, posts, OPML, /api/feeds, search and the MCP server stay free and public for everyone; the pass is for taking everything at once',
   ],
   /*
    * Book the sale.
@@ -244,8 +248,11 @@ export const gateway = createGateway({
    * rejection is swallowed there, so a database failure still sells the pass
    * it was paid for.
    */
-  onSale: (sale) =>
-    crawlSales
+  onSale: (sale) => {
+    // Counted first and synchronously: the funnel must see the sale even if
+    // the booking below fails.
+    funnel.count('settled', sale.resourcePath ?? '/crawl');
+    return crawlSales
       .recordCrawlSale(db(), {
         payer: sale.payer,
         ref: sale.ref,
@@ -265,7 +272,8 @@ export const gateway = createGateway({
         // a split we can retry beats a 500 to a paying customer.
         splitSale(sale).catch((err) => console.error('[partners] could not split the sale', err)),
       )
-      .catch((err) => console.error('[x402] could not record the sale', err)),
+      .catch((err) => console.error('[x402] could not record the sale', err));
+  },
 });
 
 /**
@@ -315,4 +323,65 @@ export async function hasValidPass(request) {
     // simply not a pass, and the caller lands on the free ladder.
     return false;
   }
+}
+
+/**
+ * The pass a request presents, if it is live: a day pass this gateway minted
+ * (header, bearer or cookie) or a Power Key, with a ref that names the
+ * purchase. Null for no pass, an expired one, or garbage.
+ *
+ * `hasValidPass` above answers yes/no for the throttle; this is for the two
+ * places that need to know WHICH pass: the bulk routes, which open for it,
+ * and the funnel's first_read, which counts each pass once.
+ *
+ * @param {Request} request
+ * @returns {Promise<{ ref: string } | null>}
+ */
+export async function livePass(request) {
+  let token;
+  try {
+    token = gateway.passFrom(request);
+    if (!token || !(await gateway.verifyPass(token))) return null;
+  } catch {
+    return null;
+  }
+  if (token.startsWith('cp_')) {
+    const secret = env['COINPAY_X402_KEY'];
+    const read = secret ? await readPass(token, { secret }).catch(() => null) : null;
+    // A pass minted without a ref still names itself by its signature.
+    return { ref: String(read?.ref ?? `pass:${token.slice(-22)}`) };
+  }
+  return { ref: `powerkey:${token.slice(-22)}` };
+}
+
+/**
+ * A 402 with the x402 offer, for a route that is gated by the pass itself
+ * rather than by the crawler lists: the bulk export and the firehose.
+ *
+ * The same offer the gate and the throttle quote, read off the gateway, with
+ * PAYMENT-REQUIRED so an x402 client can pay on the spot. A proof sent back
+ * to the same URL is settled by the gate in proxy.js before the route runs
+ * (x402-gateway 0.19.0), so "pay here, retry here" works on these URLs too.
+ *
+ * @param {Request} request
+ * @param {string} detail  what this URL needs, in a sentence
+ * @param {Record<string, unknown>} [extra]
+ * @returns {Response}
+ */
+export function offerResponse(request, detail, extra = {}) {
+  const path = new URL(request.url).pathname;
+  funnel.count('offer', path);
+  const body = gateway.receipt(1, { error: detail, unlocks: gateway.options.benefits, ...extra });
+  const required = gateway.paymentRequired(1, detail);
+  return new Response(JSON.stringify(body, null, 2), {
+    status: 402,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      vary: 'Accept, Authorization, X-Payment, Payment-Signature, X-Crawl-Pass, Cookie',
+      'access-control-allow-origin': '*',
+      'access-control-expose-headers': 'PAYMENT-REQUIRED, PAYMENT-RESPONSE',
+      ...(required ? { 'payment-required': required } : {}),
+    },
+  });
 }

@@ -21,8 +21,8 @@ export function GET() {
   const body = `# RSSAmp
 
 An open directory of independent blogs, podcasts, music, video and comic feeds.
-No account, no API key, no paywall. Every endpoint below is public and
-CORS-enabled, and reading them is preferred to crawling the HTML.
+No account, no API key, no paywall for reading. Every endpoint below is public
+and CORS-enabled, and reading them is preferred to crawling the HTML.
 
 ## When this site is useful
 
@@ -69,6 +69,21 @@ is not a search engine for the whole web.
   them — worth doing, because the directory is mostly blogs and the best-ranked
   results for anything are usually blog posts even when hundreds of podcast
   episodes matched too. \`${base}/search?q=\` is the same search as a page.
+
+## Taking everything at once (paid)
+
+Reading is free. Taking the whole directory is what the \`$1\` day crawl pass
+(x402, USDC, no account) sells:
+
+- \`GET ${base}/api/firehose?since=<ISO time or cursor>\` — every post from
+  every feed, deduplicated, in ingest order; resume from \`next\` to see each
+  post once. Any signed-in account or API key reads it too.
+- \`GET ${base}/api/dataset/{feeds|items|extracts|authors}\` — the bulk export,
+  gzipped NDJSON per 4-hour window. Manifest (free): \`${base}/api/dataset\`.
+
+Without a pass either URL answers 402 with the offer in PAYMENT-REQUIRED; pay,
+retry the same URL with PAYMENT-SIGNATURE, and send the pass you get back as
+\`x-crawl-pass\`. Details: ${base}/crawl?format=html
 
 ## Model Context Protocol
 
