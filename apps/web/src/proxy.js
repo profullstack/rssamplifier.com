@@ -218,6 +218,7 @@ function tooMany(verdict, tier) {
    * a number its own /crawl disagrees with.
    */
   const offer = buyable ? gateway.offer() : null;
+  const paymentRequired = buyable ? gateway.paymentRequired(1) : null;
 
   return NextResponse.json(
     {
@@ -242,6 +243,15 @@ function tooMany(verdict, tier) {
         'x-ratelimit-limit': String(tier.burst),
         'x-ratelimit-limit-hour': Number.isFinite(tier.hourly) ? String(tier.hourly) : 'unlimited',
         'x-ratelimit-remaining': '0',
+        /*
+         * The machine-readable half of the offer, the header an x402 client
+         * reads before it reads any body. Its absence was half of why a
+         * client stopped here never paid: it found no offer where the spec
+         * puts one. The other half was the gate ignoring the proof on the
+         * retry, fixed in x402-gateway 0.19.0: a proof sent to this same URL
+         * is now settled by the gate and answered with a pass.
+         */
+        ...(paymentRequired ? { 'payment-required': paymentRequired, 'access-control-expose-headers': 'PAYMENT-REQUIRED, PAYMENT-RESPONSE' } : {}),
       },
     },
   );
