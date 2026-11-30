@@ -2,7 +2,8 @@ import { NextResponse } from 'next/server';
 
 import { SIGNED_IN_HINT_COOKIE, hintToRestore } from './lib/session-hint.js';
 import { challenge } from './lib/challenge.js';
-import { gate, gateway, hasValidPass } from './lib/crawl-gateway.js';
+import { gate, gateway, livePass } from './lib/crawl-gateway.js';
+import { carriesProof, firstReadOf, funnel } from './lib/x402Funnel.js';
 import { attempt, callerIdentity } from './lib/crawlThrottle.js';
 import { countRequest } from './lib/trafficCounter.js';
 import { TIERS, tierFor } from './lib/tiers.js';
@@ -72,8 +73,17 @@ export async function proxy(request) {
    * ledger has to show what was turned away or the price cannot be judged
    * against anything.
    */
+  /*
+   * The paid-path funnel (lib/x402Funnel.js). A request carrying a proof is an
+   * attempt whatever the gate makes of it; whatever the gate answers 402 is an
+   * offer. Settled sales are counted in onSale, and the first read of each
+   * pass further down, once the pass has actually been let through.
+   */
+  const path = request.nextUrl.pathname;
+  if (carriesProof(request)) funnel.count('attempt', path);
   const answer = await gate(request);
   if (answer) {
+    if (answer.status === 402) funnel.count('offer', path);
     countRequest(request, tierFor(request).name, true);
     return answer;
   }
@@ -116,7 +126,8 @@ export async function proxy(request) {
   }
 
 
-  const tier = (await hasValidPass(request)) ? TIERS.pass : tierFor(request);
+  const pass = await livePass(request);
+  const tier = pass ? TIERS.pass : tierFor(request);
 
   /*
    * A search crawler whose address is in its operator's published range
@@ -140,7 +151,14 @@ export async function proxy(request) {
    */
   countRequest(request, tier.name, !verdict.ok);
 
-  if (!verdict.ok) return tooMany(verdict, tier);
+  if (!verdict.ok) {
+    const refusal = tooMany(verdict, tier);
+    if (refusal.status === 402) funnel.count('offer', path);
+    return refusal;
+  }
+
+  // The first request each pass makes that gets through: the end of the funnel.
+  if (pass && firstReadOf(pass.ref)) funnel.count('first_read', path);
 
   const response = NextResponse.next();
 

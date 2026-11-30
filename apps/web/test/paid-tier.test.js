@@ -104,19 +104,18 @@ test('garbage in the header is not an error, just not a pass', async () => {
   }
 });
 
-test('the sales page lists what a pass buys, and every line of it is rate', async () => {
-  // The directory's position is that data is open and money buys speed. A
-  // benefits list promising fields or endpoints the free tier cannot have would
-  // sell the opposite of what this site is for.
+test('the sales page lists what a pass buys: the firehose, the bulk export, and rate', async () => {
+  // Since 2026-11-30 the pass sells taking everything at once, while every
+  // reading surface stays public. The list has to say both, or a buyer reads
+  // it as a paywall going up over the directory.
   const { gateway } = await passModule();
   const benefits = gateway.options.benefits;
   assert.ok(Array.isArray(benefits) && benefits.length > 0, 'a pass has to say what it buys');
+  assert.ok(benefits.some((line) => /\/api\/firehose/.test(line)), 'the firehose is named');
+  assert.ok(benefits.some((line) => /\/api\/dataset/.test(line)), 'the bulk export is named');
+  assert.ok(benefits.some((line) => /120,000 requests an hour/.test(line)), 'the headline rate stays');
   assert.ok(
-    benefits.some((line) => /120,000 requests an hour/.test(line)),
-    'the headline number belongs in the list',
-  );
-  assert.ok(
-    benefits.some((line) => /rate, never access/.test(line)),
-    'and so does the promise that nothing is withheld',
+    benefits.some((line) => /Topic pages, posts.*stay free and public/.test(line)),
+    'and so does the promise that reading is never behind the pass',
   );
 });

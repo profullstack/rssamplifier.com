@@ -442,6 +442,48 @@ export async function* eachDatasetItem(db, { since = null, until = null, pageSiz
 }
 
 /**
+ * One page of the firehose: every post from every feed in ingest order, for
+ * an incremental reader that resumes from a cursor (`/api/firehose`).
+ *
+ * The same clock and the same index as the `items` dataset
+ * (`feed_items_created_idx (created_at, rowid)`), so a page is one index range
+ * whatever the table's size, and the same opt-out: a publisher excluded from
+ * the corpus is excluded here. Lighter rows than the dataset's: no body, but
+ * the feed's slug, title and URLs and the `cluster_key` the caller collapses
+ * syndicated copies on.
+ *
+ * `created_at` is when the crawler ingested the post, not when it says it was
+ * published: a backdated post is new to the firehose the day it is ingested,
+ * which is what an incremental reader needs to see every row exactly once.
+ *
+ * @param {Client} db
+ * @param {{ since?: string|null, afterCreated?: string|null, afterRowid?: number|null, limit?: number }} [cursor]
+ * @returns {Promise<object[]>}
+ */
+export async function firehosePage(db, { since = null, afterCreated = null, afterRowid = null, limit = 200 } = {}) {
+  const resuming = afterCreated !== null && afterRowid !== null;
+  const { rows } = await db.execute({
+    sql: `select i.rowid as cursor_rowid, i.id, i.guid, i.url, i.title, i.summary, i.author,
+                 i.image_url, i.published_at, i.created_at, i.cluster_key,
+                 f.slug as feed_slug, f.title as feed_title, f.feed_url,
+                 f.site_url as feed_site_url, f.category, f.language
+          from feed_items i
+          join feeds f on f.id = i.feed_id
+          where f.dataset_opt_out = 0
+            ${since && !resuming ? 'and i.created_at >= ?' : ''}
+            ${resuming ? 'and (i.created_at > ? or (i.created_at = ? and i.rowid > ?))' : ''}
+          order by i.created_at asc, i.rowid asc
+          limit ?`,
+    args: [
+      ...(since && !resuming ? [since] : []),
+      ...(resuming ? [afterCreated, afterCreated, afterRowid] : []),
+      limit,
+    ],
+  });
+  return rows;
+}
+
+/**
  * One page of extracted articles — the prose.
  *
  * Only `status = 'ok'`, and the constant is not a filter bolted on top: it is the

@@ -1,8 +1,8 @@
 import { dataset } from '@rssamplifier/db';
 
 import { db } from '../../../../lib/db.js';
+import { bulkAccess, guardDelivery } from '../../../../lib/bulkAccess.js';
 import {
-  datasetCaller,
   resolveWindow,
   latestClosedWindow,
   startOfUtcDay,
@@ -73,17 +73,38 @@ export async function GET(req, { params }) {
     );
   }
 
-  const caller = await datasetCaller(req);
-  if (!caller.ok) return caller.response;
+  // A live crawl pass, or an account with a corpus licence. Anyone else is
+  // offered the pass (402 + PAYMENT-REQUIRED). Reasoning in lib/bulkAccess.js.
+  const access = await bulkAccess(req, { licence: true, what: 'The bulk export' });
+  if (!access.ok) return access.response;
 
-  const { user, grant, apiKeyId } = caller;
   const client = db();
   const url = new URL(req.url);
   const full = url.searchParams.get('full') === '1';
+  const licensed = access.via === 'licence';
+  const grant = licensed ? access.grant : null;
+
+  /*
+   * A pass buys the windows, not the full-history dump. A window is a bounded
+   * index range; `full=1` walks 4.7M rows in one request, which is a licence's
+   * business (metered per day below). A pass holder who wants history walks
+   * the windows back, which is the same rows at a cost the throttle can see.
+   */
+  if (full && !licensed) {
+    return Response.json(
+      {
+        error: 'full-dump-needs-licence',
+        detail: `A crawl pass takes the ${dataset.WINDOW_HOURS}-hour windows (?window=<boundary>, newest closed: ${latestClosedWindow()}); full=1 is for corpus licences. Walk the windows back for history.`,
+        sales: 'https://rssamp.com/sales',
+        manifest: '/api/dataset',
+      },
+      { status: 403, headers: { 'access-control-allow-origin': '*', 'cache-control': 'no-store' } },
+    );
+  }
 
   // Two different allowances, because they bound two different costs. A window
   // is a bounded index range; a full dump walks the table.
-  if (full) {
+  if (full && grant) {
     const taken = await dataset.fullDumpCount(client, String(grant.id), startOfUtcDay());
     const allowed = Number(grant.full_dumps_per_day) || 0;
     if (taken >= allowed) {
@@ -105,7 +126,9 @@ export async function GET(req, { params }) {
     );
   }
 
-  if (!full) {
+  // The licence's per-window allowance. A pass is bounded by its throttle rung
+  // (120,000 an hour) rather than by a per-window count.
+  if (!full && grant) {
     const taken = await dataset.windowDownloadCount(
       client,
       String(grant.id),
@@ -121,16 +144,22 @@ export async function GET(req, { params }) {
     }
   }
 
+  const leak = guardDelivery(access, req);
+  if (leak) return leak;
+
   // Opened before the first byte, closed when the last one lands. See the note
-  // at the top on why the order matters.
-  const downloadId = await dataset.startDownload(client, {
-    grantId: String(grant.id),
-    userId: String(user.id),
-    dataset: name,
-    windowStart: full ? null : String(slice.start),
-    fullDump: full,
-    apiKeyId,
-  });
+  // at the top on why the order matters. Licence pulls only: the audit table
+  // hangs off a grant, and a pass has none (its sale is in crawl_sales).
+  const downloadId = grant
+    ? await dataset.startDownload(client, {
+        grantId: String(grant.id),
+        userId: String(access.user.id),
+        dataset: name,
+        windowStart: full ? null : String(slice.start),
+        fullDump: full,
+        apiKeyId: access.apiKeyId,
+      })
+    : null;
 
   const encoder = new TextEncoder();
   let rows = 0;
@@ -142,7 +171,7 @@ export async function GET(req, { params }) {
           controller.enqueue(encoder.encode(`${JSON.stringify(shape(name, row))}\n`));
           rows += 1;
         }
-        await dataset.finishDownload(client, downloadId, rows);
+        if (downloadId !== null) await dataset.finishDownload(client, downloadId, rows);
       } catch (err) {
         // The response is already on the wire with a 200, so this cannot become
         // an error status — the same bind the OPML export is in. The download
@@ -172,6 +201,7 @@ export async function GET(req, { params }) {
       'x-dataset-window-end': full ? '' : String(slice.end),
       'x-dataset-window-hours': String(dataset.WINDOW_HOURS),
       'x-dataset-next-window': latestClosedWindow(),
+      'x-dataset-access': access.via,
       // No caching anywhere in between: a window is stable but a licence is not,
       // and a proxy holding a corpus slice would serve it to the next caller.
       'cache-control': 'private, no-store',

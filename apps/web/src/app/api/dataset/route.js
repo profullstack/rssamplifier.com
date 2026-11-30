@@ -18,8 +18,8 @@ export const dynamic = 'force-dynamic';
  * of computing it — so if the cadence ever changes, their code follows without
  * an email.
  *
- * What it deliberately does not contain is a price. There is none in this
- * codebase; licensing is negotiated, and the manifest points at /sales for it.
+ * The licence price is negotiated (the manifest points at /sales); the crawl
+ * pass that also opens the streams is $1 a day and quoted by the 402 itself.
  *
  * It also does not contain row counts. A `count(*)` over `feed_items` is a
  * multi-second scan of 4.7 million rows against a database whose write path is
@@ -103,15 +103,17 @@ export function GET() {
       },
 
       access: {
-        how: 'A licence, granted per buyer. Present a session cookie or an API key as a bearer token; the licence hangs off the account rather than the key, so keys can be rotated freely.',
+        how: 'Either a crawl pass or a licence. A pass is $1 a day over x402, no account: GET any dataset URL without one and the 402 carries the offer (PAYMENT-REQUIRED header and `accepts` in the body); sign it and retry the same URL with PAYMENT-SIGNATURE, and the 200 carries the pass to send in x-crawl-pass. A pass takes every window of every dataset for the day; it does not take full=1. A licence is granted per buyer and hangs off the account (session cookie or API key as a bearer token), so keys can be rotated freely; it adds full-history pulls.',
+        pass: `${base}/crawl`,
         enquiries: `${base}/sales`,
+        incremental: `${base}/api/firehose?since=<ISO time or cursor>: every post from every feed, deduplicated, in ingest order, paginated with a cursor. Same pass; any signed-in account or API key reads it too.`,
         parameters: {
           window:
             'ISO-8601 window boundary. Omit for the newest closed window. An unaligned or still-filling boundary is refused rather than rounded.',
-          full: 'full=1 takes the whole history instead of one window. Separately metered, and expensive — intended once, to seed a mirror, before switching to windows.',
+          full: 'full=1 takes the whole history instead of one window. Licence only, separately metered, and expensive: intended once, to seed a mirror, before switching to windows.',
         },
         limits:
-          'Per-window and per-day allowances are set on the licence and reported in the `x-dataset-*` response headers.',
+          'Per-window and per-day allowances are set on a licence and reported in the `x-dataset-*` response headers. A pass is bounded by its rate (120,000 requests an hour).',
       },
 
       provenance: {
@@ -119,7 +121,7 @@ export function GET() {
           'Public feeds their publishers chose to syndicate. The directory is open and anyone may submit to it.',
         optOut:
           'A publisher may be excluded from the corpus while staying in the directory, on request to hello@rssamp.com. Excluded feeds and every post and article belonging to them are absent from every dataset above.',
-        openApi: `Nothing here is a restriction on the open API: ${base}/api/feeds, /api/search, /opml and the MCP server all answer without an account.`,
+        openApi: `Nothing here is a restriction on the open API: topic pages, posts, ${base}/api/feeds, /api/search, /opml and the MCP server all answer without an account or a pass.`,
       },
     },
     { headers: { 'access-control-allow-origin': '*', 'cache-control': 'public, max-age=60' } },
