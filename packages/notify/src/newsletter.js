@@ -153,7 +153,7 @@ export function renderIssue(data, { week, origin = siteOrigin(), owned = [], pro
     top,
     owned,
     promo: crossPromo,
-    intro: "Ranked from this week's new feeds, posts, follows, likes and comments.",
+    intro: "Ranked from this week's new feeds, recent publications, follows, likes and comments.",
     reason: 'You get this because your RSSAmp account is subscribed to its weekly digest.',
     links: {
       unsubscribe: UNSUBSCRIBE_SLOT,
