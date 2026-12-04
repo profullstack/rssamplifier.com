@@ -1,7 +1,9 @@
 import { newsletter } from '@rssamplifier/db';
 import { sendEmail, emailEnabled } from '@rssamplifier/mail';
+import { promoBlock, promoBlockSync } from '@profullstack/cross-promo';
+import { rankListings, renderDigest, sendBatches, unsubscribeHeaders } from '@profullstack/weekly-digest';
 
-import { siteOrigin, trim } from './render.js';
+import { siteOrigin } from './render.js';
 
 /**
  * The weekly digest: what it says, when it goes, and the pass that sends it.
@@ -10,8 +12,8 @@ import { siteOrigin, trim } from './render.js';
  * "weekly" is a fact about the clock rather than about when the process last
  * restarted. The rules, in the order they matter:
  *
- *   1. **One issue per week.** The week's mail is built once and stored; every
- *      reader of a week gets the same text, and the web copy is the mail.
+ *   1. **One issue per week.** The ranked top ten and promo are built once and
+ *      stored; each owner's own listings are added when their mail is prepared.
  *   2. **Claim before sending.** A reader's row for the week is written first,
  *      so a crash or a deploy mid-batch costs that reader one digest and never
  *      sends anybody a second copy.
@@ -114,129 +116,86 @@ export function unsubscribeUrl(origin, userId, token) {
  * @returns {Record<string, string>}
  */
 export function listHeaders(url) {
+  return unsubscribeHeaders({ url });
+}
+
+const PROMO_OPTIONS = {
+  site: 'rssamp.com',
+  audience: ['publishers', 'podcasters'],
+  limit: 4,
+  campaign: 'weekly-digest',
+};
+
+/**
+ * Build the shared issue from ranked weekly feed signals. Per-account claimed
+ * profiles and rings are added when each recipient's message is prepared.
+ *
+ * @param {Awaited<ReturnType<typeof newsletter.digestData>>} data
+ * @param {{ week: string, origin?: string, owned?: object[], promo?: object }} opts
+ * @returns {{ week: string, subject: string, text: string, html: string, data: object }|null}
+ */
+export function renderIssue(data, { week, origin = siteOrigin(), owned = [], promo } = {}) {
+  const top = rankListings(data?.signals ?? [], { limit: 10 }).map((listing) => ({
+    rank: listing.rank,
+    title: String(listing.title || 'Untitled feed'),
+    url: `${origin}/${encodeURIComponent(String(listing.slug))}`,
+    tagline: listing.description ? String(listing.description) : undefined,
+    category: listing.category ? String(listing.category) : undefined,
+    logo: listing.image_url ? String(listing.image_url) : undefined,
+    isNew: Boolean(listing.isNew),
+  }));
+  if (!top.length) return null;
+
+  const crossPromo = promo ?? promoBlockSync(PROMO_OPTIONS);
+  const rendered = renderDigest({
+    site: { name: 'RSSAmp', url: origin, accent: '#1f5fa8' },
+    issue: { key: week, dateLabel: `Week ${week}` },
+    top,
+    owned,
+    promo: crossPromo,
+    intro: "Ranked from this week's new feeds, posts, follows, likes and comments.",
+    reason: 'You get this because your RSSAmp account is subscribed to its weekly digest.',
+    links: {
+      unsubscribe: UNSUBSCRIBE_SLOT,
+      preferences: `${origin}/account#newsletter`,
+      browse: origin,
+    },
+  });
   return {
-    'List-Unsubscribe': `<${url}>`,
-    'List-Unsubscribe-Post': 'List-Unsubscribe=One-Click',
+    week,
+    subject: rendered.subject,
+    text: rendered.text,
+    html: rendered.html,
+    data: { ...data, top, promo: crossPromo },
   };
 }
 
-/**
- * Build a week's issue from what digestData read.
- *
- * Returns null when every section is empty.
- *
- * @param {Awaited<ReturnType<typeof newsletter.digestData>>} data
- * @param {{ week: string, origin?: string }} opts
- * @returns {{ week: string, subject: string, text: string, html: string, data: object }|null}
- */
-export function renderIssue(data, { week, origin = siteOrigin() }) {
-  /** @type {Array<{ title: string, intro?: string, items: Array<{ title: string, url: string, note?: string }> }>} */
-  const sections = [];
-
-  if (data.newFeeds.length) {
-    sections.push({
-      title: 'New in the directory',
-      intro: `${data.newFeedCount.toLocaleString('en-US')} feeds joined this week. A few that published straight away:`,
-      items: data.newFeeds.map((f) => ({
-        title: String(f.title),
-        url: `${origin}/${encodeURIComponent(String(f.slug))}`,
-        note: f.description ? trim(String(f.description), 140) : undefined,
-      })),
-    });
-  }
-
-  if (data.followed.length) {
-    sections.push({
-      title: 'From the most-followed blogs',
-      items: data.followed.map((p) => ({
-        title: String(p.title || 'Untitled'),
-        url: String(p.url || `${origin}/${encodeURIComponent(String(p.feed_slug))}`),
-        note: String(p.feed_title),
-      })),
-    });
-  }
-
-  if (data.liked.length) {
-    sections.push({
-      title: 'What readers liked',
-      items: data.liked.map((p) => ({
-        title: String(p.title || 'Untitled'),
-        url: String(p.url || `${origin}/${encodeURIComponent(String(p.feed_slug))}`),
-        note: String(p.feed_title),
-      })),
-    });
-  }
-
-  if (data.rings.length || data.joined.length) {
-    sections.push({
-      title: 'Webrings',
-      intro: data.rings.length
-        ? `The rings people browsed most: ${data.rings.map((r) => r.title).join(', ')}.`
-        : undefined,
-      items: [
-        ...data.joined.map((m) => ({
-          title: String(m.title),
-          url: String(m.site_url),
-          note: `joined ${m.ring_title}`,
-        })),
-        ...data.rings.map((r) => ({
-          title: `${r.title} ring`,
-          url: `${origin}/ring/${encodeURIComponent(String(r.slug))}`,
-        })),
-      ],
-    });
-  }
-
-  if (!sections.length) return null;
-
-  const subject = data.newFeedCount
-    ? `RSSAmp this week: ${data.newFeedCount.toLocaleString('en-US')} new feeds`
-    : 'RSSAmp this week';
-
-  const footerText = [
-    'You get this because your RSSAmp account is on the weekly digest.',
-    `Unsubscribe in one click: ${UNSUBSCRIBE_SLOT}`,
-    `Settings: ${origin}/account`,
-  ];
-
-  const text = [
-    `RSSAmp, week ${week}`,
-    '',
-    ...sections.flatMap((s) => [
-      s.title.toUpperCase(),
-      ...(s.intro ? [s.intro] : []),
-      ...s.items.map((i) => `- ${i.title}${i.note ? ` (${i.note})` : ''}\n  ${i.url}`),
-      '',
-    ]),
-    `Your follows, all in one place: ${origin}/following`,
-    '',
-    ...footerText,
-  ].join('\n');
-
-  const html = `<!doctype html><html><body style="margin:0;background:#f7f6f2;padding:28px 14px;font:16px/1.55 Georgia,'Times New Roman',serif;color:#1d1c1a">
-<div style="max-width:560px;margin:0 auto;background:#ffffff;border:1px solid #e3e0d6;border-radius:12px;padding:26px">
-<p style="margin:0 0 4px;font:700 19px/1.2 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">RSSAmp</p>
-<p style="margin:0 0 22px;color:#6d6a61;font-size:14px">The week of ${esc(week)}</p>
-${sections
-  .map(
-    (s) => `<h2 style="margin:22px 0 8px;font:700 16px/1.3 -apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif">${esc(s.title)}</h2>
-${s.intro ? `<p style="margin:0 0 8px">${esc(s.intro)}</p>` : ''}<ul style="margin:0;padding-left:20px">
-${s.items
-  .map(
-    (i) =>
-      `<li style="margin:0 0 8px"><a href="${esc(i.url)}" style="color:#1f5fa8">${esc(i.title)}</a>${i.note ? `<br><span style="color:#6d6a61;font-size:14px">${esc(i.note)}</span>` : ''}</li>`,
-  )
-  .join('\n')}
-</ul>`,
-  )
-  .join('\n')}
-<p style="margin:24px 0 0"><a href="${esc(origin)}/following" style="color:#1f5fa8">Your follows, all in one place</a></p>
-<hr style="border:0;border-top:1px solid #e3e0d6;margin:24px 0 14px">
-<p style="margin:0;color:#6d6a61;font-size:13px">You get this because your RSSAmp account is on the weekly digest.
-<a href="${UNSUBSCRIBE_SLOT}" style="color:#6d6a61">Unsubscribe in one click</a> &middot; <a href="${esc(origin)}/account" style="color:#6d6a61">Settings</a></p>
-</div></body></html>`;
-
-  return { week, subject, text, html, data };
+/** Build only the listings managed by this account, with measured activity in the issue window. */
+async function ownedItemsFor(db, userId, issue, origin) {
+  const since = issue.data?.since ?? new Date(Date.now() - 7 * DAY_MS).toISOString();
+  const until = issue.data?.until ?? new Date().toISOString();
+  const rows = await newsletter.ownedDigestData(db, userId, { since, until });
+  return rows.map((row) => {
+    const ring = row.kind === 'ring';
+    const slug = String(row.slug);
+    const url = ring ? `${origin}/ring/${encodeURIComponent(slug)}` : `${origin}/authors/${encodeURIComponent(slug)}`;
+    const isPublic = Number(row.public) === 1;
+    return {
+      title: String(row.title),
+      url,
+      statusLabel: `${isPublic ? 'Public' : 'Hidden'} ${ring ? 'ring' : 'profile'}`,
+      statusTone: isPublic ? 'live' : 'hidden',
+      ...(row.views != null ? { views: Number(row.views) } : {}),
+      ...(row.follows != null ? { follows: Number(row.follows) } : {}),
+      ...(row.posts != null ? { posts: Number(row.posts) } : {}),
+      ...(row.votes != null ? { votes: Number(row.votes) } : {}),
+      ...(row.comments != null ? { comments: Number(row.comments) } : {}),
+      cta: {
+        label: ring ? 'Manage your rings' : 'Edit your author profile',
+        url: ring ? `${origin}/account#webrings` : `${origin}/authors/${encodeURIComponent(slug)}/edit`,
+      },
+    };
+  });
 }
 
 /**
@@ -267,7 +226,7 @@ export function personalize(issue, url) {
  *   gapMs?: number,
  *   env?: NodeJS.ProcessEnv,
  *   transport?: { send: (m: object) => Promise<{ ok: boolean, error?: string }>, enabled: () => boolean },
- *   sleep?: (ms: number) => Promise<void>,
+ *   promo?: object,
  * }} [opts]
  */
 export async function runNewsletter(db, opts = {}) {
@@ -279,7 +238,6 @@ export async function runNewsletter(db, opts = {}) {
   const limit = opts.limit ?? (Number(env['NEWSLETTER_BATCH']) || DEFAULT_BATCH);
   const gapMs = opts.gapMs ?? SEND_GAP_MS;
   const transport = opts.transport ?? { send: sendEmail, enabled: emailEnabled };
-  const sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
   const dryRun = Boolean(opts.dryRun);
 
   const week = isoWeek(now);
@@ -293,8 +251,11 @@ export async function runNewsletter(db, opts = {}) {
     if (!opts.force && now.getTime() > at.getTime() + windowHours * 3_600_000) {
       return { ...base, status: 'missed-window' };
     }
-    const since = new Date(now.getTime() - 7 * DAY_MS).toISOString();
-    const built = renderIssue(await newsletter.digestData(db, { since }), { week, origin });
+    const until = at.toISOString();
+    const since = new Date(at.getTime() - 7 * DAY_MS).toISOString();
+    const data = await newsletter.digestData(db, { since, until });
+    const promo = opts.promo ?? (await promoBlock(PROMO_OPTIONS));
+    const built = renderIssue(data, { week, origin, promo });
     if (!built) return { ...base, status: 'nothing-to-say' };
     if (dryRun) {
       const size = await newsletter.listSize(db);
@@ -315,23 +276,48 @@ export async function runNewsletter(db, opts = {}) {
   if (!transport.enabled()) return { ...base, status: 'email-not-configured' };
 
   const batch = await newsletter.pendingFor(db, week, limit);
+  const messages = [];
+  for (const reader of batch) {
+    const url = unsubscribeUrl(origin, reader.id, await newsletter.tokenFor(db, reader.id));
+    const owned = await ownedItemsFor(db, reader.id, issue, origin);
+    const recipientIssue = renderIssue(issue.data, {
+      week,
+      origin,
+      owned,
+      promo: issue.data?.promo ?? {},
+    });
+    const body = personalize(recipientIssue ?? issue, url);
+    if (!(await newsletter.claimSend(db, week, reader.id))) continue;
+    messages.push({
+      userId: reader.id,
+      message: {
+        to: reader.email,
+        subject: issue.subject,
+        text: body.text,
+        html: body.html,
+        headers: listHeaders(url),
+      },
+    });
+  }
+
+  const results = await sendBatches(messages.map(({ message }) => message), {
+    send: async (message) => {
+      const outcome = await transport.send(message);
+      if (!outcome?.ok) throw new Error(outcome?.error || 'mail transport reported not sent');
+      return outcome;
+    },
+    batchSize: 1,
+    concurrency: 1,
+    pauseMs: gapMs,
+  });
   let sent = 0;
   let failed = 0;
-  for (const reader of batch) {
-    if (!(await newsletter.claimSend(db, week, reader.id))) continue;
-    const url = unsubscribeUrl(origin, reader.id, await newsletter.tokenFor(db, reader.id));
-    const body = personalize(issue, url);
-    const outcome = await transport.send({
-      to: reader.email,
-      subject: issue.subject,
-      text: body.text,
-      html: body.html,
-      headers: listHeaders(url),
-    });
-    await newsletter.finishSend(db, week, reader.id, outcome);
+  for (let index = 0; index < results.length; index += 1) {
+    const result = results[index];
+    const outcome = { ok: !result.error, error: result.error };
+    await newsletter.finishSend(db, week, messages[index].userId, outcome);
     if (outcome.ok) sent += 1;
     else failed += 1;
-    if (gapMs > 0) await sleep(gapMs);
   }
 
   const done = batch.length < limit;

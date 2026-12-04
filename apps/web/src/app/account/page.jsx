@@ -176,8 +176,9 @@ export default async function AccountPage({ searchParams }) {
       {params.newsletter === 'on' && <p className="notice">You are on the weekly digest.</p>}
       {params.newsletter === 'off' && <p className="notice">You are off the weekly digest.</p>}
       <p className="hint">
-        One email a week, on Mondays: new feeds in the directory, what the most-followed blogs
-        published, and what happened in the webrings. <a href="/newsletter">See the latest issue</a>.
+        One email a week, on Mondays: the 10 directory listings with the strongest new-feed,
+        publishing, follow, like and comment signals, plus activity on profiles and rings you own.
+        <a href="/newsletter"> See the latest issue</a>.
       </p>
       <form method="post" action="/api/v1/me/newsletter" className="submit-box">
         <input type="hidden" name="subscribed" value={onDigest === false ? '1' : '0'} />

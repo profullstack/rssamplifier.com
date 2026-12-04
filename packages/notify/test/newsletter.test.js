@@ -33,6 +33,7 @@ const transport = (outcome = { ok: true }) => ({
 });
 
 const env = { SITE_URL: 'https://rssamplifier.test' };
+const promo = { items: [], title: '', text: '', html: '' };
 // Monday 2026-11-02 is in ISO week 45; its slot is 15:00 UTC.
 const MONDAY_SLOT = new Date('2026-11-02T15:00:00Z');
 const after1h = new Date(MONDAY_SLOT.getTime() + 3_600_000);
@@ -76,19 +77,38 @@ test('the slot is Monday 15:00 UTC unless NEWSLETTER_SLOT says otherwise', () =>
   assert.deepEqual(slotConfig({ NEWSLETTER_SLOT: 'nonsense' }), { day: 1, hour: 15 });
 });
 
-test('renderIssue drops empty sections and returns null when nothing happened', () => {
-  const empty = { newFeeds: [], newFeedCount: 0, followed: [], liked: [], rings: [], joined: [] };
-  assert.equal(renderIssue(empty, { week: '2026-W45' }), null);
+test('renderIssue ranks the top ten, shows owner listings and shared footer links', () => {
+  assert.equal(renderIssue({ signals: [] }, { week: '2026-W45', promo }), null);
 
+  const signals = Array.from({ length: 12 }, (_, i) => ({
+    id: `listing-${i}`,
+    slug: `listing-${i}`,
+    title: i === 0 ? 'A <b>' : `Listing ${i}`,
+    description: 'Weekly listing activity',
+    category: 'blog',
+    posts: 12 - i,
+    isNew: i === 0,
+  }));
   const issue = renderIssue(
-    { ...empty, newFeedCount: 12, newFeeds: [{ slug: 'a', title: 'A <b>', description: 'x' }] },
-    { week: '2026-W45', origin: 'https://r.test' },
+    { signals, since: '2026-10-26T15:00:00Z', until: '2026-11-02T15:00:00Z' },
+    {
+      week: '2026-W45',
+      origin: 'https://r.test',
+      promo: { ...promo, text: 'More from the network' },
+      owned: [{
+        title: 'My author page', url: 'https://r.test/authors/me', statusLabel: 'Public profile',
+        statusTone: 'live', posts: 3, cta: { label: 'Edit profile', url: 'https://r.test/authors/me/edit' },
+      }],
+    },
   );
   assert.ok(issue);
-  assert.match(issue.subject, /12 new feeds/);
-  assert.match(issue.text, /NEW IN THE DIRECTORY/);
-  assert.doesNotMatch(issue.text, /WEBRINGS/);
+  assert.match(issue.subject, /Top 10 on RSSAmp this week/);
+  assert.match(issue.text, /TOP 10 THIS WEEK/);
+  assert.match(issue.text, /YOUR LISTING/);
+  assert.match(issue.text, /More from the network/);
+  assert.match(issue.text, /Email preferences: https:\/\/r\.test\/account#newsletter/);
   assert.match(issue.html, /A &lt;b&gt;/);
+  assert.equal((issue.text.match(/^\d+\. /gm) ?? []).length, 10);
   assert.ok(issue.text.includes(UNSUBSCRIBE_SLOT));
   const mine = personalize(issue, 'https://r.test/newsletter/unsubscribe?u=1&t=abc');
   assert.ok(!mine.text.includes(UNSUBSCRIBE_SLOT));
@@ -116,9 +136,9 @@ test('accounts are on the list by default; the flag and the token behave', async
 test('before the slot nothing happens; after the window a fresh week is skipped', async () => {
   await seedDirectory();
   await accounts.findOrCreateUser(db, 'a@example.com');
-  const early = await runNewsletter(db, { now: new Date('2026-11-02T14:59:00Z'), env, transport: transport(), gapMs: 0 });
+  const early = await runNewsletter(db, { now: new Date('2026-11-02T14:59:00Z'), env, promo, transport: transport(), gapMs: 0 });
   assert.equal(early.status, 'waiting');
-  const late = await runNewsletter(db, { now: new Date('2026-11-04T16:00:00Z'), env, transport: transport(), gapMs: 0 });
+  const late = await runNewsletter(db, { now: new Date('2026-11-04T16:00:00Z'), env, promo, transport: transport(), gapMs: 0 });
   assert.equal(late.status, 'missed-window');
   assert.equal(sent.length, 0);
 });
@@ -127,7 +147,7 @@ test('dry run writes nothing and sends nothing', async () => {
   await seedDirectory();
   await accounts.findOrCreateUser(db, 'a@example.com');
   await accounts.findOrCreateUser(db, 'b@example.com');
-  const r = await runNewsletter(db, { now: after1h, env, dryRun: true, transport: transport(), gapMs: 0 });
+  const r = await runNewsletter(db, { now: after1h, env, promo, dryRun: true, transport: transport(), gapMs: 0 });
   assert.equal(r.status, 'dry-run');
   assert.equal(r.recipients, 2);
   assert.equal(sent.length, 0);
@@ -141,13 +161,13 @@ test('a week goes to every subscriber once, in batches, never twice', async () =
   const off = await accounts.findOrCreateUser(db, 'off@example.com');
   await newsletter.setSubscribed(db, off.id, false);
 
-  const first = await runNewsletter(db, { now: after1h, env, limit: 2, transport: transport(), gapMs: 0 });
+  const first = await runNewsletter(db, { now: after1h, env, promo, limit: 2, transport: transport(), gapMs: 0 });
   assert.equal(first.status, 'sending');
   assert.equal(sent.length, 2);
-  const second = await runNewsletter(db, { now: after1h, env, limit: 2, transport: transport(), gapMs: 0 });
+  const second = await runNewsletter(db, { now: after1h, env, promo, limit: 2, transport: transport(), gapMs: 0 });
   assert.equal(second.status, 'finished');
   assert.equal(sent.length, 3);
-  const again = await runNewsletter(db, { now: new Date(after1h.getTime() + 86_400_000), env, transport: transport(), gapMs: 0 });
+  const again = await runNewsletter(db, { now: new Date(after1h.getTime() + 86_400_000), env, promo, transport: transport(), gapMs: 0 });
   assert.equal(again.status, 'sent');
   assert.equal(sent.length, 3);
 
@@ -156,7 +176,7 @@ test('a week goes to every subscriber once, in batches, never twice', async () =
   for (const m of sent) {
     assert.match(m.headers['List-Unsubscribe'], /^<https:\/\/rssamplifier\.test\/newsletter\/unsubscribe\?u=/);
     assert.ok(!m.text.includes(UNSUBSCRIBE_SLOT));
-    assert.match(m.subject, /new feeds/);
+    assert.match(m.subject, /Top 1 on RSSAmp this week/);
   }
   const issue = await newsletter.issueFor(db, '2026-W45');
   assert.equal(issue?.sent_count, 3);
@@ -168,9 +188,9 @@ test('a reader already claimed for the week is skipped even if the send never fi
   const a = await accounts.findOrCreateUser(db, 'a@example.com');
   await accounts.findOrCreateUser(db, 'b@example.com');
   // Build the issue, then pretend a crashed pass had claimed `a`.
-  await runNewsletter(db, { now: after1h, env, limit: 0, transport: transport(), gapMs: 0 });
+  await runNewsletter(db, { now: after1h, env, promo, limit: 0, transport: transport(), gapMs: 0 });
   assert.equal(await newsletter.claimSend(db, '2026-W45', a.id), true);
-  await runNewsletter(db, { now: after1h, env, transport: transport(), gapMs: 0 });
+  await runNewsletter(db, { now: after1h, env, promo, transport: transport(), gapMs: 0 });
   assert.deepEqual(sent.map((m) => m.to), ['b@example.com']);
   assert.equal(nowIso().length > 0, true);
 });
@@ -178,7 +198,7 @@ test('a reader already claimed for the week is skipped even if the send never fi
 test('NEWSLETTER_SEND=0 builds nothing out and mails nobody', async () => {
   await seedDirectory();
   await accounts.findOrCreateUser(db, 'a@example.com');
-  const r = await runNewsletter(db, { now: after1h, env: { ...env, NEWSLETTER_SEND: '0' }, transport: transport(), gapMs: 0 });
+  const r = await runNewsletter(db, { now: after1h, env: { ...env, NEWSLETTER_SEND: '0' }, promo, transport: transport(), gapMs: 0 });
   assert.equal(r.status, 'disabled');
   assert.equal(sent.length, 0);
 });
