@@ -227,88 +227,151 @@ export async function sendCounts(db, week) {
 }
 
 /**
- * What a week's digest is made of, read from the directory.
- *
- * Four small reads, each bounded and each on an index: feeds that joined this
- * week and published this week; the newest post from each of the most
- * followed feeds; posts readers liked or voted for; and the rings people used,
- * with the sites that joined one. Any of them may be empty; the renderer drops
- * an empty section rather than printing a heading over nothing.
+ * Listing activity during the issue's fixed seven-day window. Each source is
+ * read separately and capped before the result is merged; a ranking never
+ * needs to load the 477k-row feed directory into application memory.
  *
  * @param {Client} db
- * @param {{ since: string, limit?: number }} opts
+ * @param {{ since: string, until?: string, limit?: number }} opts
  */
-export async function digestData(db, { since, limit = 8 }) {
-  const [newFeeds, newCount, followed, liked, rings, joined] = await Promise.all([
+export async function digestData(db, { since, until = new Date().toISOString(), limit = 500 }) {
+  const [newFeeds, newCount, posts, follows, votes, comments] = await Promise.all([
     db.execute({
-      sql: `select slug, title, site_url, description from feeds
-             where created_at >= ? and status = 'active' and social_network is null
-               and last_published_at >= ? and item_count > 0
-             order by item_count desc, created_at desc
+      sql: `select id, slug, title, description, image_url, category, created_at from feeds
+             where created_at >= ? and created_at < ? and status = 'active'
+             order by created_at desc
              limit ?`,
-      args: [since, since, limit],
+      args: [since, until, limit],
     }),
     db.execute({
-      sql: `select count(*) as n from feeds where created_at >= ? and status = 'active'`,
-      args: [since],
+      sql: `select count(*) as n from feeds where created_at >= ? and created_at < ? and status = 'active'`,
+      args: [since, until],
     }),
     db.execute({
-      sql: `select f.slug as feed_slug, f.title as feed_title, i.title, i.url, i.published_at, t.followers
-              from (select feed_id, count(*) as followers from follows group by feed_id
-                     order by count(*) desc limit 40) t
-              join feeds f on f.id = t.feed_id
-              cross join lateral (
-                select title, url, published_at from feed_items
-                 where feed_id = t.feed_id and published_at >= ?
-                 order by published_at desc limit 1) i
-             order by t.followers desc, i.published_at desc
+      sql: `select f.id, f.slug, f.title, f.description, f.image_url, f.category,
+                   count(*) as posts
+              from feed_items i join feeds f on f.id = i.feed_id
+             where i.published_at >= ? and i.published_at < ? and f.status = 'active'
+             group by f.id, f.slug, f.title, f.description, f.image_url, f.category
+             order by count(*) desc, f.title
              limit ?`,
-      args: [since, limit],
+      args: [since, until, limit],
     }),
     db.execute({
-      sql: `select f.slug as feed_slug, f.title as feed_title, i.title, i.url,
-                   sum(r.liked + greatest(r.vote, 0)) as score
+      sql: `select f.id, f.slug, f.title, f.description, f.image_url, f.category,
+                   count(*) as follows
+              from follows fo join feeds f on f.id = fo.feed_id
+             where fo.created_at >= ? and fo.created_at < ? and f.status = 'active'
+             group by f.id, f.slug, f.title, f.description, f.image_url, f.category
+             order by count(*) desc, f.title
+             limit ?`,
+      args: [since, until, limit],
+    }),
+    db.execute({
+      sql: `select f.id, f.slug, f.title, f.description, f.image_url, f.category,
+                   sum(r.liked + greatest(r.vote, 0)) as votes
               from post_reactions r
               join feed_items i on i.id = r.item_id
               join feeds f on f.id = i.feed_id
-             where r.updated_at >= ?
-             group by f.slug, f.title, i.id, i.title, i.url
-            having sum(r.liked + greatest(r.vote, 0)) > 0
-             order by score desc
+             where r.updated_at >= ? and r.updated_at < ? and f.status = 'active'
+               and (r.liked = 1 or r.vote > 0)
+             group by f.id, f.slug, f.title, f.description, f.image_url, f.category
+             order by sum(r.liked + greatest(r.vote, 0)) desc, f.title
              limit ?`,
-      args: [since, limit],
+      args: [since, until, limit],
     }),
     db.execute({
-      sql: `select e.ring_slug as slug, coalesce(r.title, e.ring_slug) as title, count(*) as events
-              from ring_events e
-              left join rings r on r.slug = e.ring_slug
-             where e.created_at >= ? and (r.public is null or r.public = 1)
-             group by e.ring_slug, r.title
-             order by count(*) desc
-             limit 5`,
-      args: [since],
-    }),
-    db.execute({
-      sql: `select m.ring_slug, coalesce(r.title, m.ring_slug) as ring_title, f.title, m.site_url
-              from ring_members m
-              join rings r on r.slug = m.ring_slug
-              join feeds f on f.id = m.feed_id
-             where m.joined_at >= ? and r.public = 1 and r.kind = 'curated'
-             order by m.joined_at desc
+      sql: `select f.id, f.slug, f.title, f.description, f.image_url, f.category,
+                   count(*) as comments
+              from comments c
+              join feed_items i on i.id = c.item_id
+              join feeds f on f.id = i.feed_id
+             where c.created_at >= ? and c.created_at < ? and c.deleted_at is null
+               and f.status = 'active'
+             group by f.id, f.slug, f.title, f.description, f.image_url, f.category
+             order by count(*) desc, f.title
              limit ?`,
-      args: [since, limit],
+      args: [since, until, limit],
     }),
   ]);
 
   const plain = (/** @type {{ rows: any[] }} */ r) => r.rows.map((row) => ({ ...row }));
-  return {
-    newFeeds: plain(newFeeds),
-    newFeedCount: Number(newCount.rows[0]?.n ?? 0),
-    followed: plain(followed),
-    liked: plain(liked),
-    rings: plain(rings),
-    joined: plain(joined),
+  const byId = new Map();
+  const merge = (rows, metric) => {
+    for (const row of rows) {
+      const id = String(row.id);
+      const listing = byId.get(id) ?? {
+        id,
+        slug: String(row.slug),
+        title: String(row.title),
+        description: String(row.description ?? ''),
+        image_url: row.image_url == null ? null : String(row.image_url),
+        category: String(row.category ?? ''),
+        posts: 0,
+        follows: 0,
+        votes: 0,
+        comments: 0,
+        isNew: false,
+      };
+      if (metric === 'isNew') listing.isNew = true;
+      else listing[metric] = Number(row[metric] ?? 0);
+      byId.set(id, listing);
+    }
   };
+  merge(plain(newFeeds), 'isNew');
+  merge(plain(posts), 'posts');
+  merge(plain(follows), 'follows');
+  merge(plain(votes), 'votes');
+  merge(plain(comments), 'comments');
+  return {
+    newFeedCount: Number(newCount.rows[0]?.n ?? 0),
+    signals: [...byId.values()],
+    since,
+    until,
+  };
+}
+
+/** Weekly metrics for the listings an account can manage: claimed author profiles and curated rings. */
+export async function ownedDigestData(db, userId, { since, until, limit = 50 }) {
+  const [authors, rings] = await Promise.all([
+    db.execute({
+      sql: `select 'author' as kind, a.id, a.slug, a.name as title, p.public,
+                   (select count(distinct i.id) from feed_authors fa
+                     join feed_items i on i.feed_id = fa.feed_id
+                    where fa.author_id = a.id and i.published_at >= ? and i.published_at < ?) as posts,
+                   (select count(*) from feed_authors fa
+                     join follows fo on fo.feed_id = fa.feed_id
+                    where fa.author_id = a.id and fo.created_at >= ? and fo.created_at < ?) as follows,
+                   (select coalesce(sum(r.liked + greatest(r.vote, 0)), 0) from feed_authors fa
+                     join feed_items i on i.feed_id = fa.feed_id
+                     join post_reactions r on r.item_id = i.id
+                    where fa.author_id = a.id and r.updated_at >= ? and r.updated_at < ?
+                      and (r.liked = 1 or r.vote > 0)) as votes,
+                   (select count(*) from feed_authors fa
+                     join feed_items i on i.feed_id = fa.feed_id
+                     join comments c on c.item_id = i.id
+                    where fa.author_id = a.id and c.created_at >= ? and c.created_at < ?
+                      and c.deleted_at is null) as comments
+              from author_profiles p join authors a on a.id = p.author_id
+             where p.owner_user_id = ? and p.claimed_at is not null
+             order by p.claimed_at desc, a.name
+             limit ?`,
+      args: [since, until, since, until, since, until, since, until, String(userId), limit],
+    }),
+    db.execute({
+      sql: `select 'ring' as kind, r.slug, r.title, r.public,
+                   (select count(*) from ring_events e where e.ring_slug = r.slug and e.kind = 'view'
+                     and e.created_at >= ? and e.created_at < ?) as views,
+                   (select count(*) from ring_events e where e.ring_slug = r.slug and e.kind = 'like'
+                     and e.created_at >= ? and e.created_at < ?) as votes
+              from rings r
+             where r.owner_id = ? and r.kind = 'curated'
+             order by r.updated_at desc
+             limit ?`,
+      args: [since, until, since, until, String(userId), limit],
+    }),
+  ]);
+  return [...authors.rows, ...rings.rows].map((row) => ({ ...row }));
 }
 
 /** @param {any} row @returns {Issue} */

@@ -25,9 +25,10 @@ export default async function NewsletterPage() {
       <h1>The weekly digest</h1>
       <p className="lede">
         One email a week, on {status.schedule.day === 'Mon' ? 'Mondays' : status.schedule.day} at{' '}
-        {String(status.schedule.hourUtc).padStart(2, '0')}:00 UTC: feeds that joined the directory,
-        what the most-followed blogs published, what readers liked, and what happened in the
-        webrings. Every account gets it unless it says no; every issue has a one-click unsubscribe.
+        {String(status.schedule.hourUtc).padStart(2, '0')}:00 UTC: the 10 directory listings with
+        the strongest new-feed, publishing, follow, like and comment signals. Owners also get
+        activity for their claimed profiles and curated rings. Every account gets it unless it
+        says no; every issue has a one-click unsubscribe.
       </p>
       <p>
         Next issue: <strong>{next.toUTCString()}</strong>.{' '}

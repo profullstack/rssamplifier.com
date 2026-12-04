@@ -16,6 +16,8 @@
     "vapid": "node scripts/vapid.js"
   },
   "dependencies": {
+    "@profullstack/cross-promo": "^0.2.1",
+    "@profullstack/weekly-digest": "0.3.0",
     "@profullstack/notifications": "^0.1.4",
     "@profullstack/webhooks": "0.2.1",
     "@rssamplifier/db": "workspace:*",

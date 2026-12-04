@@ -27,15 +27,17 @@ export async function newsletterStatus() {
 }
 
 /**
- * This week's issue as it would be built now. Read-only: nothing is stored.
+ * The next scheduled issue as it would be built now. Read-only: nothing is stored.
  *
  * @returns {Promise<object|null>}
  */
 export async function newsletterPreview() {
   const now = new Date();
-  const since = new Date(now.getTime() - 7 * 86_400_000).toISOString();
-  const week = isoWeek(now);
-  const built = renderIssue(await newsletter.digestData(db(), { since }), { week, origin: siteUrl() });
+  const at = nextSlot(now, slotConfig());
+  const since = new Date(at.getTime() - 7 * 86_400_000).toISOString();
+  const until = at.toISOString();
+  const week = isoWeek(at);
+  const built = renderIssue(await newsletter.digestData(db(), { since, until }), { week, origin: siteUrl() });
   return built ? publicIssue({ ...built, created_at: null, finished_at: null, sent_count: 0 }) : null;
 }
 
