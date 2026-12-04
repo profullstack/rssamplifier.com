@@ -229,13 +229,15 @@ export async function sendCounts(db, week) {
 /**
  * Listing activity during the issue's fixed seven-day window. Each source is
  * read separately and capped before the result is merged; a ranking never
- * needs to load the 477k-row feed directory into application memory.
+ * needs to load the 477k-row feed directory into application memory. For the
+ * public ranking, recent publication is an indexed yes/no signal per feed;
+ * exact post counts stay in the bounded owner metrics query below.
  *
  * @param {Client} db
  * @param {{ since: string, until?: string, limit?: number }} opts
  */
 export async function digestData(db, { since, until = new Date().toISOString(), limit = 500 }) {
-  const [newFeeds, newCount, posts, follows, votes, comments] = await Promise.all([
+  const [newFeeds, newCount, recentPublications, follows, votes, comments] = await Promise.all([
     db.execute({
       sql: `select id, slug, title, description, image_url, category, created_at from feeds
              where created_at >= ? and created_at < ? and status = 'active'
@@ -248,12 +250,10 @@ export async function digestData(db, { since, until = new Date().toISOString(), 
       args: [since, until],
     }),
     db.execute({
-      sql: `select f.id, f.slug, f.title, f.description, f.image_url, f.category,
-                   count(*) as posts
-              from feed_items i join feeds f on f.id = i.feed_id
-             where i.published_at >= ? and i.published_at < ? and f.status = 'active'
-             group by f.id, f.slug, f.title, f.description, f.image_url, f.category
-             order by count(*) desc, f.title
+      sql: `select id, slug, title, description, image_url, category, 1 as posts
+              from feeds
+             where last_published_at >= ? and last_published_at < ? and status = 'active'
+             order by last_published_at desc
              limit ?`,
       args: [since, until, limit],
     }),
@@ -319,7 +319,7 @@ export async function digestData(db, { since, until = new Date().toISOString(), 
     }
   };
   merge(plain(newFeeds), 'isNew');
-  merge(plain(posts), 'posts');
+  merge(plain(recentPublications), 'posts');
   merge(plain(follows), 'follows');
   merge(plain(votes), 'votes');
   merge(plain(comments), 'comments');
