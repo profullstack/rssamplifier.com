@@ -4,6 +4,7 @@ import { clusterKey, dedupeItems, topicSlug } from '@rssamplifier/feed';
 
 import { newId, nowIso } from './client.js';
 import { FeedRemovedError, dropRemoved, isRemovedUrl, removalHost } from './removals.js';
+import { optedOutHostFor, optedOutUrls } from './corpus-hosts.js';
 import { topicLabelSql } from './topicLabel.js';
 import { quotas, tierSql, TIERS } from '@profullstack/scraper-daemon/cadence';
 
@@ -403,6 +404,12 @@ export async function insertFeed(db, feed) {
     throw new FeedRemovedError(String(feed.feed_url), removalHost(feed.feed_url) ?? '');
   }
 
+  // A publisher who asked to stay listed but out of the corpus, by domain,
+  // gets the per-feed flag on every new feed of theirs from the first row.
+  const optOut =
+    (await optedOutHostFor(db, feed.feed_url)) != null ||
+    (feed.site_url != null && (await optedOutHostFor(db, feed.site_url)) != null);
+
   const id = newId();
   const now = nowIso();
 
@@ -411,8 +418,8 @@ export async function insertFeed(db, feed) {
       (id, slug, feed_url, site_url, title, description, language, image_url, author,
        categories, category, status, last_fetched_at, last_success_at, error_count,
        fetch_interval_minutes, next_fetch_at, item_count, created_at, updated_at,
-       discovery_run_id, source_kind)
-      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 60, ?, ?, ?, ?, ?, ?)`,
+       discovery_run_id, source_kind, dataset_opt_out)
+      values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 60, ?, ?, ?, ?, ?, ?, ?)`,
     args: [
       id,
       feed.slug,
@@ -434,6 +441,7 @@ export async function insertFeed(db, feed) {
       now,
       feed.discovery_run_id ?? null,
       feed.source_kind === 'scraped' ? 'scraped' : 'feed',
+      optOut ? 1 : 0,
     ],
   });
 
@@ -3215,17 +3223,21 @@ export async function insertFeedsBulk(db, feeds) {
   // has nobody to tell, and "rows actually inserted" already says how many.
   feeds = await dropRemoved(db, feeds);
   if (feeds.length === 0) return 0;
+  const optedOut = await optedOutUrls(db, [
+    ...feeds.map((f) => String(f.feed_url)),
+    ...feeds.filter((f) => f.site_url).map((f) => String(f.site_url)),
+  ]);
 
   const now = nowIso();
   const row = `(?, ?, ?, ?, ?, null, null, null, null, '[]', 'pending', null, null, null, 0,
-                60, ?, 0, ?, ?, ?, ?)`;
+                60, ?, 0, ?, ?, ?, ?, ?)`;
 
   const result = await db.execute({
     sql: `insert into feeds
       (id, slug, feed_url, site_url, title, description, language, image_url, author,
        categories, status, last_fetched_at, last_success_at, last_error, error_count,
        fetch_interval_minutes, next_fetch_at, item_count, submission_id, created_at, updated_at,
-       priority)
+       priority, dataset_opt_out)
       values ${feeds.map(() => row).join(', ')}
       on conflict do nothing`,
     args: feeds.flatMap((f) => [
@@ -3242,6 +3254,9 @@ export async function insertFeedsBulk(db, feeds) {
       // lane. Written here rather than defaulted by the column so that a row
       // inserted by an import is explicit about not being expedited.
       Number(f.priority) > 0 ? 1 : 0,
+      optedOut.has(String(f.feed_url)) || (f.site_url != null && optedOut.has(String(f.site_url)))
+        ? 1
+        : 0,
     ]),
   });
 
