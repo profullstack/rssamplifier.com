@@ -2,6 +2,7 @@ import { AD_TEXT } from '../../lib/ads.js';
 import Ad from '../Ad.jsx';
 import Toolbar from '../Toolbar.jsx';
 import Uploader from './Uploader.jsx';
+import Steps from './Steps.jsx';
 import { currentUser } from '../../lib/auth.js';
 
 export const metadata = {
@@ -21,6 +22,11 @@ export default async function SubmitPage({ searchParams }) {
   // either so the flow is one tap.
   const shared = (params.url ?? params.input ?? '').trim();
   const user = await currentUser();
+
+  // One address goes to the guided add; a list (or anything sent back with an
+  // error) stays in the paste box, which is where it was typed.
+  const many = /[\s,]/.test(shared);
+  const guided = many || params.error ? '' : shared;
 
   return (
     <>
@@ -60,7 +66,33 @@ export default async function SubmitPage({ searchParams }) {
        * importable at all — see Uploader for why that cannot be done at the
        * server end.
        */}
-      <Uploader shared={shared} signedIn={Boolean(user)} />
+      <Steps current="website" />
+
+      {/*
+       * The guided add: one address, checked before anything is stored, then
+       * reviewed, then added by the same /api/submit post as everything else.
+       * A GET form, so it works with JavaScript off and the check page is a
+       * URL somebody can reload.
+       */}
+      <form className="submit-box guided-form" action="/submit/check" method="get">
+        <p className="eyebrow">Step 1: the website or its feed</p>
+        <input
+          type="text"
+          name="url"
+          inputMode="url"
+          autoComplete="url"
+          defaultValue={guided}
+          placeholder="example.com, or example.com/feed.xml"
+          aria-label="Website or feed address"
+          required
+        />
+        <div className="submit-actions">
+          <button type="submit">Check it</button>
+        </div>
+      </form>
+
+      <h2>Several at once, or a file</h2>
+      <Uploader shared={guided ? '' : shared} signedIn={Boolean(user)} />
 
       {/*
        * The only ad on the funnel, and it is below both forms and the hint

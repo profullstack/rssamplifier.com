@@ -34,7 +34,7 @@ export function GET() {
   const site = gateway.options.siteUrl;
 
   const body = gateway.robotsTxt({
-    disallow: ['/login', '/api/'],
+    disallow: ['/login', '/api/', '/submit/check'],
     // Exceptions under /api/, listed so they beat the prefix by being longer.
     allow: ['/api/feeds', '/api/mcp'],
     comments: [

@@ -4267,3 +4267,115 @@ html:not([data-dock]) .playlist-hint {
 .cf-hp {
   display: none;
 }
+
+/* ------------------------------------------------------- guided submit */
+
+/* Website, Check, Review, Badge, Live: where the submitter is in the add. */
+.guided-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.1rem;
+  list-style: none;
+  padding: 0;
+  margin: 0 0 1.5rem;
+  font-size: 0.85rem;
+  color: var(--muted);
+}
+
+.guided-step {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+}
+
+.guided-step.current {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+.guided-n {
+  display: inline-grid;
+  place-items: center;
+  width: 1.5rem;
+  height: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  font-size: 0.75rem;
+}
+
+.guided-step.current .guided-n,
+.guided-step.done .guided-n {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.guided-panel {
+  margin: 0 0 2rem;
+}
+
+.guided-checks,
+.guided-preview {
+  margin: 0 0 1.25rem;
+  padding-left: 1.2rem;
+}
+
+.guided-checks li,
+.guided-preview li {
+  margin: 0.25rem 0;
+}
+
+.guided-review {
+  display: grid;
+  grid-template-columns: max-content 1fr;
+  gap: 0.35rem 1rem;
+  margin: 0 0 1rem;
+}
+
+.guided-review dt {
+  color: var(--muted);
+}
+
+.guided-review dd {
+  margin: 0;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+/* One plain link per network, under the follow and share buttons. */
+.share-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.4rem;
+  margin: -1rem 0 1.75rem;
+}
+
+.share-row-label {
+  font-size: 0.8rem;
+  color: var(--muted);
+  margin-inline-end: 0.2rem;
+}
+
+.share-row a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 2rem;
+  padding: 0.2rem 0.7rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: inherit;
+  font-size: 0.8rem;
+  line-height: 1.2;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.share-row a:hover,
+.share-row a:focus-visible {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.reader-head .share-row {
+  margin: 0.75rem 0;
+}

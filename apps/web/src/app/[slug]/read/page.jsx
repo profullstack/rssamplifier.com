@@ -18,6 +18,7 @@ import EpisodePlayer from '../../EpisodePlayer.jsx';
 import LanguageBar from '../../LanguageBar.jsx';
 import PlayButton from '../../PlayButton.jsx';
 import PostActions from '../../PostActions.jsx';
+import ShareRow from '../../ShareRow.jsx';
 import QueueButton from '../../QueueButton.jsx';
 import ReaderToolbar from '../../ReaderToolbar.jsx';
 import { pageParam } from '../../../lib/pageParam.js';
@@ -386,6 +387,8 @@ export default async function ReaderPage({ params, searchParams }) {
           shareTitle={title}
           shareText={blurb}
         />
+
+        <ShareRow url={shareHref} title={title} />
 
         {/* Save it for later, in the lane it belongs to. A media post offers
             both its own lane and the read lane, because show notes and the
