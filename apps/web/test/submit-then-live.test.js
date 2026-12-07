@@ -18,9 +18,7 @@ const realFetch = globalThis.fetch;
 before(async () => {
   db = await connectTest();
   // lib/db.js connects lazily on first use, from DATABASE_URL.
-  const url = new URL(process.env['TEST_DATABASE_URL'] ?? 'postgres://postgres:postgres@127.0.0.1:5439/postgres');
-  url.pathname = `/${db.databaseName}`;
-  process.env['DATABASE_URL'] = url.toString();
+  process.env['DATABASE_URL'] = db.databaseUrl;
   globalThis.fetch = () => {
     throw new Error('an already-listed feed must not be fetched');
   };

@@ -19,7 +19,7 @@ import { migrate } from './migrate.js';
  * from; `postgres` is fine.
  *
  * @param {{ prefix?: string }} [opts]
- * @returns {Promise<import('./pg.js').PgClient & { databaseName: string }>}
+ * @returns {Promise<import('./pg.js').PgClient & { databaseName: string, databaseUrl: string }>}
  */
 export async function connectTest(opts = {}) {
   const admin = process.env['TEST_DATABASE_URL'] ?? 'postgres://postgres:postgres@127.0.0.1:5439/postgres';
@@ -41,6 +41,8 @@ export async function connectTest(opts = {}) {
   const close = db.close.bind(db);
   return Object.assign(db, {
     databaseName: name,
+    // For code under test that opens its own pool from DATABASE_URL.
+    databaseUrl: url.toString(),
     close() {
       close();
       // Dropping is best effort and asynchronous: a test that forgets to close
