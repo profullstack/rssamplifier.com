@@ -9,9 +9,12 @@ import CopyButton from '../CopyButton.jsx';
  * snippet is personalised without script; the copy buttons are the only
  * client part.
  *
- * @param {{ base: string, rings: Array<{ slug: string, title: string }>, site: string|null, action: string, idPrefix?: string, siteParam?: string }} props
+ * `hidden` carries any other query the page needs back, since a GET form drops
+ * the query string on its action (the submit flow's live step needs `feed`).
+ *
+ * @param {{ base: string, rings: Array<{ slug: string, title: string }>, site: string|null, action: string, idPrefix?: string, siteParam?: string, hidden?: Record<string, string> }} props
  */
-export default function RingEmbedPanel({ base, rings, site, action, idPrefix = 'embed', siteParam = 'site' }) {
+export default function RingEmbedPanel({ base, rings, site, action, idPrefix = 'embed', siteParam = 'site', hidden = {} }) {
   const plain = ringEmbed({ base, rings, site, style: 'plain' });
   const styled = ringEmbed({ base, rings, site, style: 'styled' });
   const api = `/api/v1/rings/embed?rings=${rings.map((r) => encodeURIComponent(r.slug)).join(',')}${
@@ -21,6 +24,9 @@ export default function RingEmbedPanel({ base, rings, site, action, idPrefix = '
   return (
     <div className="ring-embed">
       <form className="submit-box" method="get" action={action}>
+        {Object.entries(hidden).map(([name, value]) => (
+          <input key={name} type="hidden" name={name} value={value} />
+        ))}
         <input
           type="url"
           name={siteParam}

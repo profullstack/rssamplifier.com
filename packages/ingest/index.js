@@ -1,4 +1,5 @@
 export { submitOne, submitMany, submitOpml, submitCatalogue, EXPRESS_MAX } from './src/submit.js';
+export { checkSubmission } from './src/check.js';
 export {
   crawlFeed,
   crawlDue,

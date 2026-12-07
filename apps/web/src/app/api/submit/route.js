@@ -8,6 +8,7 @@ import { clampRawInput } from '../../../lib/submitted.js';
 import { clientIp } from '@profullstack/x402-gateway/edge';
 import { callerOf } from '../../../lib/profileAuth.js';
 import { INTERNAL_TOKEN_HEADER, emailRequiredBody, resolveSubmitter } from '../../../lib/submitter.js';
+import { liveLocation, wantsLive } from '../../../lib/guided.js';
 
 export const dynamic = 'force-dynamic';
 export const maxDuration = 300;
@@ -143,6 +144,8 @@ export async function POST(req) {
   /** @type {Array<{ url: string, title?: string, siteUrl?: string|null }>} */
   let entries = [];
   let opml = null;
+  // Set only by the guided form on /submit/check; see the single-URL landing.
+  let then = null;
 
   // The id is minted before the work so the queued feeds can be stamped with it.
   const submissionId = newId();
@@ -166,6 +169,7 @@ export async function POST(req) {
       const form = await req.formData();
       const file = form.get('opml');
       email = form.get('email');
+      then = form.get('then');
 
       if (file && typeof file !== 'string' && file.size > 0) {
         if (file.size > INLINE_UPLOAD_LIMIT) return tooLarge(req, file.size);
@@ -374,7 +378,16 @@ export async function POST(req) {
       // `/r/programming` or `/x/OpenAI` for a social one. Both render the same
       // page; sending somebody to the slug would land them at the address the
       // namespace exists to replace.
-      const location = first ? (first.path ?? `/${first.slug}`) : '/submit?error=1';
+      //
+      // The guided form asks for its own last step instead, the share and badge
+      // page, and only when exactly one feed was accepted: anything else keeps
+      // the landing it always had.
+      const guided = wantsLive(then) && result?.accepted?.length === 1 && first?.slug;
+      const location = guided
+        ? liveLocation(first.slug)
+        : first
+          ? (first.path ?? `/${first.slug}`)
+          : '/submit?error=1';
 
       return new Response(null, { status: 303, headers: { location } });
     } finally {

@@ -1045,3 +1045,25 @@ export async function ringNames(db, slugs) {
   for (const s of slugs) out[s] ??= s;
   return out;
 }
+
+/**
+ * The public rings a feed belongs to, for the badge step after a submission:
+ * each one has a footer row its member can paste, on the ring's own page.
+ *
+ * @param {Client} db
+ * @param {string} feedId
+ * @param {number} [limit]
+ * @returns {Promise<Array<{ slug: string, title: string }>>}
+ */
+export async function ringsForFeed(db, feedId, limit = 5) {
+  const { rows } = await db.execute({
+    sql: `select r.slug, r.title
+            from ring_members m
+            join rings r on r.slug = m.ring_slug
+           where m.feed_id = ? and r.public = 1
+           order by r.slug asc
+           limit ?`,
+    args: [feedId, limit],
+  });
+  return rows.map((r) => ({ slug: String(r.slug), title: String(r.title) }));
+}

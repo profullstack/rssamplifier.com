@@ -28,6 +28,7 @@ import PlayButton from '../PlayButton.jsx';
 import QueueAll from '../QueueAll.jsx';
 import QueueButton from '../QueueButton.jsx';
 import Share from '../Share.jsx';
+import ShareRow from '../ShareRow.jsx';
 import SubscribeLinks from '../SubscribeLinks.jsx';
 import Thumb from '../Thumb.jsx';
 import Toolbar from '../Toolbar.jsx';
@@ -358,6 +359,11 @@ export default async function FeedPage({ params, base }) {
           textLabel={`Copy ${category.one}`}
         />
       </div>
+
+      {/* One plain link per network, so a share to X, Bluesky or W3BS Social
+          is a click rather than a copy and paste. The /r/ and /x/ routes render
+          this same page, so they carry it too. */}
+      <ShareRow url={pageUrl} title={displayTitle(feed)} />
 
       {/* What this feed writes about, and the way across to everyone else who
           writes about it. Sat under the follow button rather than up in the
