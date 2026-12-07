@@ -18,7 +18,8 @@ const realFetch = globalThis.fetch;
 before(async () => {
   db = await connectTest();
   // lib/db.js connects lazily on first use, from DATABASE_URL.
-  process.env['DATABASE_URL'] = db.databaseUrl;
+  // The throwaway database's own address, read off its pool.
+  process.env['DATABASE_URL'] = db.pool.options.connectionString;
   globalThis.fetch = () => {
     throw new Error('an already-listed feed must not be fetched');
   };
