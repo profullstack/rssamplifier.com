@@ -369,6 +369,30 @@ test('an author arrives with their links parsed apart, and never with their addr
   assert.ok(!('email' in author), 'authors.email must never leave in the corpus');
 });
 
+test('an author credited on an opted-out feed is absent, whatever else they write for', async () => {
+  const at = '2026-08-29T01:00:00.000Z';
+  const credits = { 'only-shy': ['feed-shy'], both: ['feed-shy', 'feed-open'], 'only-open': ['feed-open'] };
+  for (const [slug, feeds] of Object.entries(credits)) {
+    await db.execute({
+      sql: `insert into authors (id, slug, identity_key, name, norm_name, confidence, created_at, updated_at)
+            values (?, ?, ?, ?, ?, 1, ?, ?)`,
+      args: [`author-${slug}`, slug, `key-${slug}`, slug, slug, at, at],
+    });
+    for (const feedId of feeds) {
+      await db.execute({
+        sql: 'insert into feed_authors (feed_id, author_id, created_at) values (?, ?, ?)',
+        args: [feedId, `author-${slug}`, at],
+      });
+    }
+  }
+
+  const slugs = (await drain(dataset.eachDatasetAuthor(db, {}))).map((r) => String(r.slug));
+  assert.ok(slugs.includes('only-open'));
+  assert.ok(slugs.includes('jane'), 'an author with no feed on record is unaffected');
+  assert.ok(!slugs.includes('only-shy'));
+  assert.ok(!slugs.includes('both'));
+});
+
 // ---------------------------------------------------------------- figures
 
 test('the article sample stays small enough to actually complete', async () => {

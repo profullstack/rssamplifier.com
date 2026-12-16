@@ -581,6 +581,11 @@ export async function* eachDatasetExtract(db, { since = null, until = null, page
  * apart, and collapsing them here would make every weak link look like a strong
  * one for ever.
  *
+ * An author credited on any opted-out feed is left out entirely, even when they
+ * also write for a feed that is in. Name, bio and links are read off whichever
+ * site published them and the row does not say which, so there is no way to hand
+ * over only the half that was not opted out.
+ *
  * `authors.email` is deliberately absent, and this is the one exclusion in the
  * whole corpus that is not the publisher's own choice. The column holds only
  * addresses an author published as their own contact, and the schema that
@@ -608,7 +613,11 @@ export async function datasetAuthorPage(
                             'verified', l.verified))
                     from author_links l where l.author_id = a.id)::text, '[]') as links
           from authors a
-          where 1 = 1
+          where not exists (select 1
+                              from feed_authors fa
+                              join feeds f on f.id = fa.feed_id
+                             where fa.author_id = a.id
+                               and f.dataset_opt_out = 1)
             ${since ? 'and a.created_at >= ?' : ''}
             ${until ? 'and a.created_at < ?' : ''}
             ${afterId ? 'and a.id > ?' : ''}
