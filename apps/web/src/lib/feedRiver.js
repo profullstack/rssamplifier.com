@@ -75,6 +75,10 @@ export async function feedRiver({ slug: rawSlug, format: rawFormat, limit: rawLi
     link: page,
     selfUrl: `${page}.${format}`,
     language: feed.language ? String(feed.language) : undefined,
+    // When the feed last changed, from the feed row. Without it the builders
+    // fall back to the newest item date, and a feed whose posts are all
+    // undated reported 1970 as its lastBuildDate / <updated>.
+    updated: isoOrUndefined(feed.last_published_at) ?? isoOrUndefined(feed.last_success_at),
   };
 
   // No feed_title on the items, unlike a topic or a search river: every entry
@@ -94,4 +98,16 @@ export async function feedRiver({ slug: rawSlug, format: rawFormat, limit: rawLi
     // it had; passing it is what opts a surface in.
     req,
   });
+}
+
+/**
+ * A stored timestamp as an ISO string, or undefined when there is none.
+ *
+ * @param {unknown} v
+ * @returns {string|undefined}
+ */
+function isoOrUndefined(v) {
+  if (v === null || v === undefined || v === '') return undefined;
+  const d = new Date(v instanceof Date ? v : String(v));
+  return Number.isNaN(d.getTime()) ? undefined : d.toISOString();
 }
