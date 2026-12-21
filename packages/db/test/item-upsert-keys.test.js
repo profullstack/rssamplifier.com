@@ -75,3 +75,18 @@ test('traffic rows fold in whatever order the buffer holds them', async () => {
   const { rows: got } = await db.execute('select agent, hits from traffic_hourly order by agent');
   assert.deepEqual(got.map((r) => [r.agent, r.hits]), [['a', 4], ['b', 2]]);
 });
+
+test('a post stored undated gains its date on a later crawl, and keeps it', async () => {
+  const f = await feed('healdate');
+  await q.upsertItems(db, String(f.id), [{ guid: 'p1', title: 'Issue', publishedAt: null }]);
+  await q.upsertItems(db, String(f.id), [{ guid: 'p1', title: 'Issue', publishedAt: '2026-12-21T02:33:01.000Z' }]);
+  // A later crawl offering a different (or no) date does not move a stored one.
+  await q.upsertItems(db, String(f.id), [{ guid: 'p1', title: 'Issue', publishedAt: '2027-01-01T00:00:00.000Z' }]);
+  await q.upsertItems(db, String(f.id), [{ guid: 'p1', title: 'Issue', publishedAt: null }]);
+
+  const { rows } = await db.execute({
+    sql: 'select published_at from feed_items where feed_id = ? and guid = ?',
+    args: [String(f.id), 'p1'],
+  });
+  assert.equal(new Date(String(rows[0].published_at)).toISOString(), '2026-12-21T02:33:01.000Z');
+});

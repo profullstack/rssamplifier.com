@@ -546,7 +546,13 @@ function itemStatement(feedId, items, now) {
         audio_type = coalesce(feed_items.audio_type, excluded.audio_type),
         audio_bytes = coalesce(feed_items.audio_bytes, excluded.audio_bytes),
         audio_seconds = coalesce(feed_items.audio_seconds, excluded.audio_seconds),
-        content_chars = coalesce(feed_items.content_chars, excluded.content_chars)
+        content_chars = coalesce(feed_items.content_chars, excluded.content_chars),
+        -- The date heals the same way. A post first stored while its feed
+        -- carried no usable pubDate kept a null published_at forever, even
+        -- after the publisher fixed the feed: the feed row learned the date
+        -- (last_published_at) but the post itself stayed "undated" on its page
+        -- and in our RSS/Atom exports. A stored date is never overwritten.
+        published_at = coalesce(feed_items.published_at, excluded.published_at)
       -- The guard, and the reason it is worth the five lines.
       --
       -- Every crawl re-offers the publisher's entire document, so this conflict
@@ -569,7 +575,8 @@ function itemStatement(feedId, items, now) {
          or (feed_items.audio_type is null and excluded.audio_type is not null)
          or (feed_items.audio_bytes is null and excluded.audio_bytes is not null)
          or (feed_items.audio_seconds is null and excluded.audio_seconds is not null)
-         or (feed_items.content_chars is null and excluded.content_chars is not null)`,
+         or (feed_items.content_chars is null and excluded.content_chars is not null)
+         or (feed_items.published_at is null and excluded.published_at is not null)`,
     args: rows.flatMap((i) => [
         newId(),
         feedId,
