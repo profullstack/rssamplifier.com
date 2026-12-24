@@ -11,7 +11,7 @@ import { embedDocument, embedSite } from '../ringEmbed.js';
 import { newsletterPreview, newsletterStatus } from '../newsletterApi.js';
 
 import { db, siteUrl } from '../db.js';
-import { readerView } from '../reader.js';
+import { OPTED_OUT, readerView } from '../reader.js';
 import { freshness } from '../freshness.js';
 import { clampRawInput } from '../submitted.js';
 import { clip, plainText } from './text.js';
@@ -388,10 +388,11 @@ export const TOOLS = [
 
       // A publisher opted out of the corpus gets no text handed to an agent:
       // `reason` says so and `url` is where to read them.
+      const optOut = Number(found.dataset_opt_out ?? 0) === 1;
       const view = await readerView({
         itemId: String(item.id),
         url: item.url ?? null,
-        optOut: Number(found.dataset_opt_out ?? 0) === 1,
+        optOut,
       });
       const body = clip(plainText(view.article?.html ?? ''), ARTICLE_LIMIT);
 
@@ -401,7 +402,10 @@ export const TOOLS = [
         // 'extracted' means we read the page, 'frameable' means the publisher
         // allows embedding and we did not need to, and anything else is the
         // refusal or failure that stopped us.
-        reason: view.reason,
+        // An opted-out publisher's page can still be frameable, and readerView then
+        // reports the frame probe's verdict ('no-policy'); the agent is owed the
+        // reason the tool description promises.
+        reason: optOut ? OPTED_OUT : view.reason,
         byline: view.article?.byline ?? null,
         siteName: view.article?.siteName ?? null,
         text: body.text || null,
