@@ -252,11 +252,14 @@ export function queueWrites(client, opts) {
         // retried job is `TURSO_REQUEST_TIMEOUT_MS` expiring, so the first
         // attempt establishes that the database has been too busy to answer
         // for thirty seconds, and a retry 500ms later asks the same
-        // still-busy database the same question. At a worker concurrency of
-        // one — which is not negotiable, SQLite has one writer — each of
-        // those attempts spends thirty seconds of the *cluster's* only write
-        // capacity, so a doomed job costs ninety seconds that every other
-        // write waits through.
+        // still-busy database the same question. Each attempt spends thirty
+        // seconds of a write slot, and under SQLite — one writer, so one
+        // consumer — that slot was the cluster's only write capacity, so a
+        // doomed job cost ninety seconds that every other write waited through.
+        // On Postgres the consumer runs several slots at once, so a doomed job
+        // now stalls one of them rather than all of them; the backoff still
+        // matters, because spending any slot re-asking a busy database the same
+        // question is waste however many slots there are.
         //
         // Five seconds is still prompt against a thirty-second deadline and
         // gives a contended primary a chance to drain first, which is the
@@ -296,9 +299,11 @@ export function queueWrites(client, opts) {
   };
 
   // Callers waiting at the same moment are folded into one job, which is one
-  // transaction. Without this every caller was its own job and the worker --
-  // correctly at concurrency 1, because SQLite has one writer -- could only
-  // retire them at one transaction's latency each. See writeFolder.js.
+  // transaction. Without it every caller is its own job and its own round trip;
+  // folding amortises the round trip across a group. It mattered most under
+  // SQLite, where the consumer ran one job at a time and a round trip each was
+  // the ceiling; the consumer is concurrent on Postgres now, but folding still
+  // earns its keep by sending fewer, fuller transactions. See writeFolder.js.
   const fold = createWriteFolder({ run: enqueue, maxStatements: groupStatements(opts) });
 
   client.batch = (statements, mode) =>
@@ -606,19 +611,53 @@ async function releaseQueue(url, prefix) {
 }
 
 /**
- * The single consumer that actually writes.
+ * How many write jobs the consumer runs at once.
  *
- * **Concurrency is 1 and must stay 1.** This is the whole point: SQLite permits
- * one writer, so one worker taking one job at a time is the global serialisation
- * the in-process queue could only approximate. Raising it re-creates the
- * livelock this was built to end, across machines this time, where it is harder
- * to see.
+ * It was hard-wired to 1, and had to be, for SQLite: one writer was the whole
+ * guarantee, so a single worker taking one job at a time was the global
+ * serialisation the in-process queue could only approximate. That one constant
+ * is what #138 measured as a cluster-wide ceiling of one transaction's latency
+ * — about 2.7 writes a second — and the head-of-line blocking that stopped the
+ * import drain dead behind a queue of small crawl batches.
+ *
+ * The storage engine is Postgres now, and it takes concurrent writers through
+ * row locks and MVCC — which is exactly why the write queue was dropped from the
+ * default path (see client.js). So when a deployment does switch the queue on,
+ * the consumer is concurrent too: N jobs run as N transactions on the pool at
+ * once, the ceiling becomes N / latency rather than 1 / latency, and a bulk
+ * drain no longer holds the only writer while every crawl waits behind it. This
+ * is the same concurrency the direct path has always had — the known-good
+ * production baseline — with the queue's durability, backpressure and retries
+ * kept on top.
+ *
+ * Bounded by the worker client's own connection pool: asking for more consumers
+ * than there are connections only makes the surplus wait on a checkout. It
+ * therefore defaults to the pool size (`DB_POOL_MAX`), and `WRITE_QUEUE_CONCURRENCY`
+ * overrides it for a deployment that wants to tune the two apart.
+ *
+ * @param {{ concurrency?: number }} opts
+ * @returns {number}
+ */
+export function queueConcurrency(opts = {}) {
+  const configured = Number(
+    opts.concurrency ?? process.env['WRITE_QUEUE_CONCURRENCY'] ?? process.env['DB_POOL_MAX'],
+  );
+  return Number.isFinite(configured) && configured > 0 ? Math.floor(configured) : 10;
+}
+
+/**
+ * The consumer that actually writes.
+ *
+ * Runs at {@link queueConcurrency} jobs at once. It was fixed at one for
+ * SQLite's single writer; Postgres takes concurrent writers, so pinning it there
+ * only recreates the #138 throughput ceiling and head-of-line stall across
+ * machines. The folding in writeFolder.js still amortises round trips on top.
  *
  * The client handed in must be a *raw* one, not a queued one, or every job
  * enqueues another job and nothing ever writes.
  *
  * @param {import('@libsql/client').Client} client a client with no write queue on it
- * @param {{ url: string, prefix?: string, onEvent?: ((event: object) => void)|null }} opts
+ * @param {{ url: string, prefix?: string, onEvent?: ((event: object) => void)|null, concurrency?: number }} opts
  * @returns {import('bullmq').Worker}
  */
 /**
@@ -627,10 +666,11 @@ async function releaseQueue(url, prefix) {
  * Separated from the `Worker` so it can be tested without a broker: the retry
  * decision is the part with the judgement in it, and the BullMQ plumbing is not.
  *
- * **A retry is only worth a slot if the next attempt could go differently.** At
- * concurrency 1 this is not merely wasted effort, it is head-of-line blocking:
- * a failing job holds the *cluster's only writer* for each of its attempts, and
- * every other write waits behind it.
+ * **A retry is only worth a slot if the next attempt could go differently.** A
+ * failing job holds a write slot for each of its attempts. Under SQLite, with a
+ * single consumer, that slot was the *cluster's only writer* and every other
+ * write waited behind it; on Postgres the consumer runs several slots, so a
+ * doomed retry wastes one rather than blocking all — still worth not spending.
  *
  * Both halves of that were seen in production within an hour of this queue being
  * switched on. A `UNIQUE constraint failed: authors.slug` job retried three
@@ -759,6 +799,6 @@ export function createWriteWorker(client, opts) {
   return new Worker(
     WRITE_QUEUE,
     (job) => runWriteJob(client, (job.data.statements ?? []).map(decodeStatement)),
-    { connection, prefix, concurrency: 1 },
+    { connection, prefix, concurrency: queueConcurrency(opts) },
   );
 }
