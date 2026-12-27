@@ -541,6 +541,8 @@ function itemStatement(feedId, items, now) {
         -- we already have keeps it even if the publisher's feed has since
         -- dropped the element, and a listing never loses a thumbnail it was
         -- showing yesterday.
+        -- A publisher can correct a permalink without changing the item's GUID.
+        url = coalesce(excluded.url, feed_items.url),
         image_url = coalesce(feed_items.image_url, excluded.image_url),
         audio_url = coalesce(feed_items.audio_url, excluded.audio_url),
         audio_type = coalesce(feed_items.audio_type, excluded.audio_type),
@@ -568,9 +570,9 @@ function itemStatement(feedId, items, now) {
       -- make the crawl faster. What it buys is quota, which is what is
       -- throttling the writes in the first place.
       --
-      -- Every branch mirrors a coalesce above: update only if this crawl can
-      -- actually fill in something the stored row is missing.
-      where (feed_items.image_url is null and excluded.image_url is not null)
+      -- Only write when this crawl changes the URL or fills a missing field.
+      where (excluded.url is not null and feed_items.url is distinct from excluded.url)
+         or (feed_items.image_url is null and excluded.image_url is not null)
          or (feed_items.audio_url is null and excluded.audio_url is not null)
          or (feed_items.audio_type is null and excluded.audio_type is not null)
          or (feed_items.audio_bytes is null and excluded.audio_bytes is not null)
