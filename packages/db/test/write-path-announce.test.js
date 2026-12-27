@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 
-import { writePath } from '../src/client.js';
+import { writePath, writeQueueEnabled } from '../src/client.js';
 
 /**
  * Which write path a process takes, and whether it says so.
@@ -67,6 +67,47 @@ test('a local file database never reaches for a broker', () => {
 
   assert.equal(chosen.path, 'direct');
   assert.match(chosen.why, /file/);
+});
+
+/**
+ * The write queue is its own switch, so turning the cache on cannot turn it on.
+ *
+ * `REDIS_URL` powers the cache as well as the queue. The danger in #138 is that
+ * re-enabling the cache (the ordinary thing to want) would silently resurrect
+ * the write-path serialiser and its throughput stall. `writeQueueEnabled` is
+ * the one switch both the producer (`connect`) and the consumer (the poller's
+ * worker) read, so setting `REDIS_URL` alone leaves the queue off and both
+ * sides agree it is off.
+ */
+test('writeQueueEnabled is off by default — REDIS_URL alone does not arm the queue', () => {
+  assert.equal(writeQueueEnabled({}), false);
+  assert.equal(writeQueueEnabled({ REDIS_URL: 'redis://x:6379' }), false);
+});
+
+test('writeQueueEnabled honours the explicit opt-in, and only the truthy forms', () => {
+  assert.equal(writeQueueEnabled({ WRITE_QUEUE: '1' }), true);
+  assert.equal(writeQueueEnabled({ WRITE_QUEUE: 'true' }), true);
+  assert.equal(writeQueueEnabled({ WRITE_QUEUE: 'TRUE' }), true);
+  assert.equal(writeQueueEnabled({ WRITE_QUEUE: '0' }), false);
+  assert.equal(writeQueueEnabled({ WRITE_QUEUE: 'false' }), false);
+  assert.equal(writeQueueEnabled({ WRITE_QUEUE: 'yes' }), false);
+});
+
+test('the queue needs the opt-in on top of REDIS_URL, matching writePath', () => {
+  // The consumer gate the poller applies: redisUrl && writeQueueEnabled(env).
+  // It must agree with writePath, or the producer and consumer disagree about
+  // whether the queue is live — the exact split this fix removes.
+  const redis = 'redis://x:6379';
+  const cacheOnly = { REDIS_URL: redis };
+  const armed = { REDIS_URL: redis, WRITE_QUEUE: '1' };
+
+  // Cache on, queue off: writePath stays direct and the worker gate is false.
+  assert.equal(writePath({ url: remote, redis, enabled: writeQueueEnabled(cacheOnly) }).path, 'direct');
+  assert.equal(Boolean(redis) && writeQueueEnabled(cacheOnly), false);
+
+  // Explicitly armed: writePath routes to Redis and the worker gate is true.
+  assert.equal(writePath({ url: remote, redis, enabled: writeQueueEnabled(armed) }).path, 'redis');
+  assert.equal(Boolean(redis) && writeQueueEnabled(armed), true);
 });
 
 test('every path explains itself', () => {

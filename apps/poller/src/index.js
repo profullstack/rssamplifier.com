@@ -1,6 +1,7 @@
 import {
   connect,
   createWriteWorker,
+  writeQueueEnabled,
   migrate,
   q,
   accounts,
@@ -182,9 +183,12 @@ const queueSampleMs = (Number(env['QUEUE_SAMPLE_SECONDS']) || 600) * 1000;
 // that Redis is never empty, not that it is current to the second.
 const statsWarmMs = (Number(env['STATS_WARM_SECONDS']) || 300) * 1000;
 
-// Where the write queue lives. Absent, `connect()` falls back to the
-// in-process serialiser and this daemon starts no worker — the system as it
-// shipped before the queue existed, which is the right thing to degrade to.
+// Where Redis lives — the cache reads it directly (see cache.js), and the
+// write queue consumer below needs it too. Its mere presence does not start
+// the write worker: that is gated on WRITE_QUEUE as well (see
+// `writeQueueEnabled`), so setting REDIS_URL to switch the cache on does not
+// drag the write-path serialiser (#138) back with it. Absent, writes go
+// straight to the Postgres pool, which is the right thing to degrade to.
 const redisUrl = env['REDIS_URL'] ?? '';
 
 // How long before a feed is looked at again. Long, because the answer changes
@@ -1178,13 +1182,20 @@ async function statsTick() {
  *
  * Its client is deliberately unqueued (`queue: false`): this is the consumer,
  * and a queued client here would post every job straight back to itself.
+ *
+ * Started only when the write queue is actually switched on — REDIS_URL present
+ * *and* WRITE_QUEUE set — the same condition the producer uses in `connect()`.
+ * Gating it on REDIS_URL alone was a trap: switching the cache on would spin up
+ * a consumer for a queue nothing posts to, and left the producer and consumer
+ * able to disagree about whether the queue was live. They now read one switch.
  */
-const writeWorker = redisUrl
-  ? createWriteWorker(connect({ queue: false }), {
-      url: redisUrl,
-      onEvent: publishLog ? recorder.record : null,
-    })
-  : null;
+const writeWorker =
+  redisUrl && writeQueueEnabled(env)
+    ? createWriteWorker(connect({ queue: false }), {
+        url: redisUrl,
+        onEvent: publishLog ? recorder.record : null,
+      })
+    : null;
 
 if (writeWorker) {
   // A job that failed every attempt is a write that did not happen, which is
