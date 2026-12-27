@@ -52,6 +52,28 @@ test('a feed that repeats a guid is stored once, keeping the newest copy', async
   );
 });
 
+test('a permalink correction keeps the row and its publication date', async () => {
+  const f = await feed('permalink');
+  const item = {
+    guid: 'same-item',
+    title: 'Guide',
+    url: 'https://permalink.example/old',
+    publishedAt: '2026-03-01T00:00:00.000Z',
+  };
+  await q.upsertItems(db, String(f.id), [item]);
+  const before = await q.itemByGuid(db, String(f.id), item.guid);
+
+  const newUrl = 'https://permalink.example/current';
+  await q.upsertItems(db, String(f.id), [{ ...item, url: newUrl }]);
+  await q.upsertItems(db, String(f.id), [{ ...item, url: newUrl }]);
+  await q.upsertItems(db, String(f.id), [{ ...item, url: null }]);
+
+  const after = await q.itemByGuid(db, String(f.id), item.guid);
+  assert.equal(after.id, before.id);
+  assert.equal(after.published_at, before.published_at);
+  assert.equal(after.url, newUrl);
+});
+
 test('a guid too long to index is stored hashed and found by its raw form', async () => {
   const f = await feed('longguid');
   const raw = 'x'.repeat(5000);
