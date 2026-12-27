@@ -135,6 +135,58 @@ test('json feed is valid 1.1 with attachments', () => {
   ]);
 });
 
+test('json feed gives every item a nonempty content field (#305)', () => {
+  // The reported case: a directory excerpt with a summary but no full body.
+  const excerptOnly = [
+    {
+      id: 'https://example.com/softwareeval/1',
+      guid: 'https://example.com/softwareeval/1',
+      url: 'https://example.com/softwareeval/1',
+      title: 'SoftwareEval Weekly',
+      summary: 'This week in software evaluation.',
+      published_at: '2026-12-23T00:00:00.000Z',
+    },
+  ];
+  const item = JSON.parse(buildJsonFeed(channel, excerptOnly)).items[0];
+
+  // JSON Feed 1.1 requires at least one of content_text / content_html.
+  const content = item.content_text ?? item.content_html;
+  assert.ok(content && content.length > 0, 'item must carry nonempty content');
+  assert.equal(item.content_text, 'This week in software evaluation.');
+
+  // The excerpt and the canonical identifiers are preserved untouched.
+  assert.equal(item.summary, 'This week in software evaluation.');
+  assert.equal(item.id, 'https://example.com/softwareeval/1');
+  assert.equal(item.url, 'https://example.com/softwareeval/1');
+  assert.equal(item.date_published, '2026-12-23T00:00:00.000Z');
+});
+
+test('json feed prefers a full html body over the excerpt as content (#305)', () => {
+  const withBody = [
+    {
+      id: 'https://example.com/full/1',
+      guid: 'https://example.com/full/1',
+      url: 'https://example.com/full/1',
+      title: 'A full post',
+      summary: 'The first line.',
+      content_html: '<p>The first line, and then the rest of it.</p>',
+      published_at: '2026-12-23T00:00:00.000Z',
+    },
+  ];
+  const item = JSON.parse(buildJsonFeed(channel, withBody)).items[0];
+
+  assert.equal(item.content_html, '<p>The first line, and then the rest of it.</p>');
+  assert.equal(item.summary, 'The first line.');
+  // content_text is not set when a real HTML body is present.
+  assert.equal(item.content_text, undefined);
+});
+
+test('json feed keeps a titleless-excerpt item valid with a nonempty content field (#305)', () => {
+  const bare = [{ id: 'x', guid: 'x', url: 'https://example.com/x', title: 'Just a title' }];
+  const item = JSON.parse(buildJsonFeed(channel, bare)).items[0];
+  assert.equal(item.content_text, 'Just a title');
+});
+
 test('m3u lists only the playable items, titled by publication', () => {
   const lines = buildM3u(channel, items).trim().split('\n');
 

@@ -473,7 +473,21 @@ export function buildJsonFeed(channel, items) {
 
       if (item.url) out.url = item.url;
       if (item.summary) out.summary = item.summary;
-      if (item.content_html) out.content_html = item.content_html;
+      // JSON Feed 1.1 requires every item to carry content_text or
+      // content_html; summary alone is optional and does not satisfy a strict
+      // reader (#305). When the publisher gave us a full HTML body we serve
+      // that; otherwise the directory's own excerpt is the content, so the
+      // plain-text summary is mirrored into content_text. Either way the
+      // canonical id, url and date are left untouched — the entry stays an
+      // excerpt pointing at the original, it is just one a JSON-Feed-only
+      // reader can now ingest. Falls back to the title so an item with neither
+      // summary nor body still ships a nonempty content field rather than an
+      // invalid one.
+      if (item.content_html) {
+        out.content_html = item.content_html;
+      } else {
+        out.content_text = item.summary ? item.summary : out.title;
+      }
       // JSON Feed has no notion of an ad, so the disclosure goes in both the
       // human field readers display and an extension field an agent can branch
       // on. The `_` prefix is the spec's own marker for "this is ours".
