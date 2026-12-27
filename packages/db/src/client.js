@@ -46,7 +46,7 @@ export function connect(opts = {}) {
   // the pool. WRITE_QUEUE=1 puts the Redis path back for a deployment that
   // wants one writer anyway; it is off unless asked for.
   const redis = opts.redisUrl ?? env['REDIS_URL'];
-  const enabled = ['1', 'true'].includes(String(env['WRITE_QUEUE'] ?? '0').toLowerCase());
+  const enabled = writeQueueEnabled(env);
 
   const chosen = writePath({ url, redis, enabled, queue: opts.queue });
   announceWritePath(chosen);
@@ -64,6 +64,29 @@ export function connect(opts = {}) {
 function poolSize() {
   const raw = Number(process.env['DB_POOL_MAX']);
   return Number.isFinite(raw) && raw > 0 ? Math.floor(raw) : 10;
+}
+
+/**
+ * Whether the Redis write queue is switched on.
+ *
+ * This is its own switch, deliberately separate from `REDIS_URL`, and keeping
+ * the two apart is the whole safety property behind #138. The write queue
+ * serialises every write in the cluster through a single consumer — it existed
+ * for SQLite's one-writer rule, and on Postgres, which takes concurrent writers
+ * through row locks, turning it on only re-imposes a throughput ceiling for no
+ * gain. `REDIS_URL`, meanwhile, also powers the cache (see cache.js). If the
+ * two shared a switch, setting `REDIS_URL` to get the cache back — which is the
+ * ordinary thing to want — would silently drag the write-path serialiser and
+ * its stall back with it. So the write queue needs this explicit opt-in on top
+ * of `REDIS_URL`, and every place that acts on the queue (the producer in
+ * `connect`, the consumer the poller starts) reads this one function, so the
+ * two can never disagree about whether the queue is live.
+ *
+ * @param {Record<string, string|undefined>} [env]
+ * @returns {boolean}
+ */
+export function writeQueueEnabled(env = process.env) {
+  return ['1', 'true'].includes(String(env['WRITE_QUEUE'] ?? '0').toLowerCase());
 }
 
 /**

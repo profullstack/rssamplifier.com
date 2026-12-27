@@ -1,4 +1,4 @@
-export { connect, newId, nowIso } from './src/client.js';
+export { connect, newId, nowIso, writePath, writeQueueEnabled } from './src/client.js';
 export { createWriteWorker, WRITE_QUEUE, takeWriteTally } from './src/writeQueue.js';
 export { remember, redisClient, primeCache, resetCacheState } from './src/cache.js';
 export {
