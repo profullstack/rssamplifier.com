@@ -1,5 +1,7 @@
 import { SESSION_COOKIE, sessionCookieOptions } from '@rssamplifier/auth/cookie';
 
+import { SIGNED_IN_HINT_COOKIE } from './signedInHint.js';
+
 /**
  * The "somebody is signed in" cookie: its name, and putting it back.
  *
@@ -14,7 +16,7 @@ import { SESSION_COOKIE, sessionCookieOptions } from '@rssamplifier/auth/cookie'
  * function it is; proxy.js is the four lines that turn it into a response.
  */
 
-export const SIGNED_IN_HINT_COOKIE = 'signed_in';
+export { SIGNED_IN_HINT_COOKIE };
 
 /**
  * The cookie attributes to restore the hint with, or null to leave it alone.
