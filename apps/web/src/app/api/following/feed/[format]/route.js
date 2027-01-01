@@ -1,4 +1,4 @@
-import { accounts } from '@rssamplifier/db';
+import { accounts, dataset } from '@rssamplifier/db';
 import {
   SYNDICATION_FORMATS,
   adSlotsFor,
@@ -90,7 +90,9 @@ export async function GET(req, { params }) {
   // distinguishes this river from a topic's in the advertiser's own analytics.
   // That matters here in a way it does not elsewhere — this is the one feed on
   // the site that belongs to a particular person.
-  const wanted = adSlotsFor(rows.length);
+  // An account holding a corpus licence has paid, and sees no ads here either.
+  const paid = await dataset.activeGrant(client, String(user.id)).then(Boolean, () => true);
+  const wanted = paid ? 0 : adSlotsFor(rows.length);
   const ads = wanted > 0 ? await fetchFeedAds(wanted, { src: 'following' }) : [];
 
   const body = buildSyndication(
